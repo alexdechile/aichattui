@@ -1,0 +1,102 @@
+# AIchat TUI Layer — Architecture & Handover Documentation
+
+## Current State
+
+7 modules, ~2150 lines, 0 errors, 0 warnings. Compiles cleanly with `cargo build`.
+
+### Module Structure
+```
+src/
+  main.rs     → Event loop, 15+ key/mouse handlers, ~910 lines
+  state.rs    → AppState, enums, PaletteAction, constants, ~380 lines
+  ui.rs       → All render functions (8 popups, sidebar, toolbars), ~640 lines
+  chat.rs     → aichat spawning, streaming decoder, model suggestion, code block parser, ~265 lines
+  session.rs  → YAML load/save/list via ~/.config/aichat/sessions/, ~60 lines
+  config.rs   → Provider reader/writer for config.yaml, ~105 lines
+  fs.rs       → File tree browser, read/write, path utilities, ~56 lines
+  log.rs      → File logging to /tmp/aichattui.log, panic hook, ~30 lines
+```
+
+### Key Features
+
+#### Chat & Sessions
+- Messages streamed via `Utf8StreamDecoder` with live rendering
+- Sessions stored as YAML in `~/.config/aichat/sessions/` (aichat native format)
+- Each session remembers its model (`model` field in YAML)
+- `[auto]` model delegates to aichat's default
+- Session compress (F3) replaces history with LLM summary
+- Session delete (Delete/D in popup) — cannot delete active session
+
+#### BTW Parallel Query (F4)
+- Overlay popup for independent query while main chat stays active
+- Uses `{session}_btw` session file
+- Response merges as `↳ [BTW] ...` into main session
+- Esc cancels mid-stream
+
+#### Code Block Save (auto popup)
+- `chat.rs:extract_code_blocks()` detects ``` blocks in assistant responses
+- Suggests filenames from comments (`// path`) or language extension
+- Save popup: Enter saves selected, `s` saves all, ↑↓ navigates
+- Path guard: outside-workspace paths trigger confirmation popup
+- YOLO mode (F10 / `y` in popup) skips guard
+
+#### File Tree Sidebar (Ctrl+B)
+- Left panel (30% width) showing workspace directory listing
+- Navigation: ↑↓, →/Enter expands dir or opens preview, ←/Backspace parent
+- `r` refreshes listing
+- Ctrl+B toggles focus between tree and input
+- File preview: wrapped content, `c` copies to input, `r` replaces input
+
+#### Help Overlay (F1 / ?)
+- Left-aligned popup with all keyboard shortcuts categorized
+- Esc or F1 closes
+
+#### Provider Management
+- Browser (Ctrl+P > View Providers): reads config.yaml, shows type/name/api_base/models
+- Wizard (Ctrl+P > Add Provider): multi-step setup for OpenAI, Anthropic, Google, OpenRouter, OpenAI-compatible, Ollama
+
+#### Command Palette (Ctrl+P)
+- Filterable popup with 12 commands
+- Supports mouse click outside to close
+
+#### Safety
+- **Double Esc to exit**: first press shows "Press Esc again", second exits
+- **Write guard**: popup confirmation for paths outside workspace
+- **YOLO mode toggle**: disables write guard (F10 or Ctrl+P > Toggle YOLO)
+
+### Key Bindings
+| Key | Function |
+|---|---|
+| F1 / ? | Help overlay |
+| F2 | Model selector |
+| F3 | Compress session |
+| F4 | BTW parallel query |
+| F5 | Toggle code-only |
+| F6 | Toggle exec mode |
+| F7 | Session manager |
+| F8 | Model suggestion |
+| F9 | Clear session |
+| F10 | Toggle YOLO mode |
+| Ctrl+B | File tree toggle/focus |
+| Ctrl+P | Command palette |
+| Esc (×2) | Exit |
+
+### aichat Interaction
+- `aichat --list-models` → model list
+- `aichat --info` → default model
+- Session queries via `tokio::process::Command` with `--save-session`
+- `-m`, `-c`, `-e` flags passed as configured
+
+### Installation
+```bash
+./install.sh   # builds release, copies to ~/.local/bin, creates .desktop + icon
+```
+
+Desktop entry at `~/.local/share/applications/aichattui.desktop` with `Terminal=true`.
+System menu category: Utility;Development;AI;Chat;ConsoleOnly.
+
+### Logging
+- Writes to `/tmp/aichattui.log`
+- Logs all render cycles, key events, tree navigation, save operations
+- Panic hook writes crash info to log before default handler
+- Delete log file to reset
