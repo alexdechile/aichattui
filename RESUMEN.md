@@ -2,6 +2,16 @@
 
 ## Miércoles 10 de Junio de 2026
 
+### Shell Command Execution Inline
+
+- **`!comando`**: Cualquier input que empiece con `!` se ejecuta como comando shell desde cualquier modo. El output se transmite en vivo al chat.
+- **Modo Shell**: Nuevo modo (F11, ciclo de 9 modos) donde todo input es un comando shell. Ideal para sesiones de terminal.
+- **Streaming en vivo**: stdout y stderr se leen secuencialmente y se muestran como mensaje de assistant. Código de salida mostrado al final (solo si != 0).
+- **Cancelación**: Esc mata el proceso hijo con SIGTERM y limpia la respuesta.
+- **Indicador `⎈ RUN`**: Barra superior muestra el icono de ancla en cyan cuando hay un comando corriendo.
+- **Persistencia**: El comando y su output se guardan en la sesión como mensajes user/assistant.
+- **Ejecución**: `bash -c <comando>` en el directorio del workspace. `kill_on_drop(true)` para limpieza automática.
+
 ### Entrevista con Opciones Seleccionables
 
 - **Selector de opciones (↑↓ + Enter)**: Las preguntas de clarificación ahora pueden presentar opciones predefinidas. El usuario navega con ↑↓ y selecciona con Enter, en vez de escribir texto libre.

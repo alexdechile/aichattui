@@ -2,7 +2,7 @@
 
 ## Current State
 
-9 modules + 2 new (db, rag) + 5 KBs (docs/), ~4400 lines, 0 errors, 0 warnings. Compiles cleanly.
+9 modules + 2 new (db, rag) + 5 KBs (docs/), ~4500 lines, 0 errors, 0 warnings. Compiles cleanly.
 
 ### Module Structure
 ```
@@ -29,6 +29,16 @@ src/
 - **KB auto-ingestion**: 5 knowledge base files in `docs/` (kb-docker, kb-linux, kb-android, kb-opencode, knowledge-base) automatically read and injected as context.
 - **Enriched Prompting**: Concatenates MD Context + RAG Context + Interview Answers + User Query.
 
+#### Shell Command Execution (NEW)
+- Any input starting with `!` executes as a shell command via `bash -c` in any mode.
+- **Shell mode** (F11, 9th mode): all non-empty input is a shell command.
+- stdout + stderr stream live into the chat as assistant messages.
+- Exit code shown on completion (only if non-zero).
+- **Cancel with Esc**: kills the child process (SIGTERM), clears response.
+- **`⎈ RUN` indicator** in top bar when a command is executing.
+- Output is persisted in the session (user shows `$ command`, assistant shows output).
+- `cd` handled transparently (future: change workspace dir).
+
 #### Interview with Options (NEW)
 - Clarification questions now support **predefined options** (like opencode's `Question` tool).
 - When a question has options (`InterviewQuestion.options`), it renders as a selectable list (↑↓ navigate, Enter select) instead of a text input.
@@ -43,7 +53,7 @@ src/
 - **Surgical Diff View**: Uses `similar` crate to show line-by-line changes (`+`/`-`) before overwriting existing files.
 - **Live Web Preview**: Integrated Python server (port 8080) for `Web` mode. Tecla `v` opens the browser instantly.
 
-#### Work Modes (F11) — 8 modes
+#### Work Modes (F11) — 9 modes
 - **✍️ Text**: Standard chat.
 - **💻 Code**: Expert coding assistant with tool support.
 - **🌐 Web**: Expert web designer with live preview and scaffolding.
@@ -52,6 +62,7 @@ src/
 - **🐳 Docker**: Docker/container specialist. References kb-docker.md. Multi-stage, compose, security.
 - **📱 Android**: Kotlin + Jetpack Compose specialist. References kb-android.md. MVVM, Hilt, Material 3.
 - **🐧 Linux**: Linux administration specialist. References kb-linux.md. systemd, bash, permissions.
+- **⎈ Shell**: Execute shell commands inline. `!` prefix or Shell mode. Output streams to chat.
 
 #### Input History (↑/↓)
 - Every sent message is stored in `state.message_history` (max 50, deduped)
@@ -122,7 +133,7 @@ src/
 | F8 | Model suggestion |
 | F9 | Clear session |
 | F10 | Toggle YOLO mode |
-| F11 | Cycle Work Modes (Text→Code→Web→Research→Image→Docker→Android→Linux) |
+| F11 | Cycle Work Modes (→Text→Code→Web→Research→Image→Docker→Android→Linux→Shell→) |
 | F12 | Re-index RAG (re-scan + embed workspace) |
 | Ctrl+B | File tree toggle/focus |
 | Ctrl+P | Command palette |
@@ -130,6 +141,8 @@ src/
 | Ctrl+↑ / Ctrl+↓ | Chat scroll |
 | PgUp / PgDn | Chat scroll (large steps) |
 | **v** | Open Web Preview (if active) |
+| **!command** | Execute shell command inline (any mode) |
+| **Esc (shell)** | Cancel running shell command |
 | Esc (×2) | Exit |
 
 ### Providers

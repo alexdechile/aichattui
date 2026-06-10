@@ -15,6 +15,16 @@ Este archivo contiene las directrices de ingeniería y convenciones para el desa
     3. Si está fuera del workspace, pedir confirmación (Write Guard).
 - **Modos de Trabajo:** Cualquier lógica de intención o preguntas de clarificación debe ir en `src/modes.rs`.
 
+## Shell Command Execution
+- Cualquier input que empiece con `!` se ejecuta como comando shell en cualquier modo.
+- Modo Shell (F11, noveno modo): todo input es un comando.
+- La ejecución usa `bash -c <comando>` con `tokio::process::Command`.
+- stdout + stderr se leen secuencialmente y se envían como `ShellChunk` events.
+- El PID se almacena en `state.shell.pid` para cancelación con Esc.
+- El proceso se mata con `kill -TERM <pid>` al presionar Esc.
+- El output se guarda en la sesión como mensaje assistant.
+- Implementado en `src/handlers/chat.rs::run_shell_command()`.
+
 ## Entrevista con Opciones (Selector)
 - Las preguntas de clarificación ahora pueden tener opciones predefinidas (`InterviewQuestion.options`).
 - Cuando una pregunta tiene opciones, se renderiza como una lista seleccionable (↑↓ + Enter) en lugar de campo de texto libre.

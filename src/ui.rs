@@ -208,6 +208,11 @@ fn render_top_bar(frame: &mut Frame, state: &AppState, area: Rect) {
         spans.push(Span::styled(format!(" {} ", state.preview_url), Style::default().fg(Color::White).bg(Color::DarkGray)));
         spans.push(Span::raw("  "));
     }
+    if state.shell.running {
+        spans.push(Span::styled(" ⎈ ", Style::default().fg(Color::Black).bg(Color::Rgb(0, 200, 200)).add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(" RUN ", Style::default().fg(Color::White).bg(Color::DarkGray)));
+        spans.push(Span::raw("  "));
+    }
     spans.push(Span::styled(" Ctrl+P ", Style::default().fg(Color::Black).bg(Color::Rgb(100, 100, 100)).add_modifier(Modifier::BOLD)));
 
     frame.render_widget(Paragraph::new(Line::from(spans)).style(Style::default().bg(Color::Reset)), area);
@@ -658,6 +663,12 @@ fn render_help_popup(frame: &mut Frame, _state: &AppState, size: Rect) {
     lines.push(Line::from(vec![k!("  F10"), d!("  Toggle YOLO mode (salir sin confirmar)" )]));
     lines.push(Line::from(Span::raw("")));
 
+    lines.push(Line::from(h!("  SHELL / COMMANDOS")));
+    lines.push(Line::from(vec![k!("  !comando"), d!("  Ejecutar comando shell desde cualquier modo")]));
+    lines.push(Line::from(vec![k!("  F11 → Shell"), d!("  Modo Shell: todo input es un comando")]));
+    lines.push(Line::from(vec![k!("  Esc (run)"), d!("  Cancelar comando en ejecución")]));
+    lines.push(Line::from(Span::raw("")));
+
     lines.push(Line::from(h!("  ENTREVISTA DE CONTEXTO")));
     lines.push(Line::from(vec![m!("  Al enviar un prompt, el assistant detecta")]));
     lines.push(Line::from(vec![m!("  archivos .md del proyecto y hace preguntas")]));
@@ -702,6 +713,7 @@ fn render_help_popup(frame: &mut Frame, _state: &AppState, size: Rect) {
     lines.push(Line::from(vec![k!("  🌐 Web"), d!("  Diseño web (HTML/CSS/JS)")]));
     lines.push(Line::from(vec![k!("  🔍 Research"), d!("  Investigación con web_search")]));
     lines.push(Line::from(vec![k!("  🎨 Image"), d!("  Generar imagen (DeepInfra FLUX)" )]));
+    lines.push(Line::from(vec![k!("  ⎈ Shell"), d!("  Ejecutar comandos shell inline" )]));
 
     let block = Block::default()
         .title(Span::styled(" Ayuda / Atajos ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)))

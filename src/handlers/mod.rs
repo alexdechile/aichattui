@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use crate::log;
 use crate::modes::WorkMode;
 use crate::session;
-use crate::state::{AppState, SessionFile, TuiEvent};
+use crate::state::{AppState, Message, SessionFile, TuiEvent};
 use crate::ui;
 
 pub use popups::{
@@ -154,7 +154,48 @@ pub async fn handle_normal_key(key: crossterm::event::KeyEvent, state: &mut AppS
                         return false;
                     }
                 }
-                state.set_status(&format!("Modo '{}' no válido. Usa: /mode text|code|web|research|image", mode_name), 4);
+                state.set_status(&format!("Modo '{}' no válido.", mode_name), 4);
+                return false;
+            }
+
+            // Shell command with ! prefix (works in any mode, explicit)
+            if let Some(cmd) = query.strip_prefix('!') {
+                let cmd = cmd.trim().to_string();
+                if !cmd.is_empty() {
+                    state.push_history(query.clone());
+                    state.messages.push(Message { role: "user".to_string(), content: format!("$ {}", cmd) });
+                    state.input.clear();
+                    state.cursor_position = 0;
+                    state.is_loading = true;
+                    state.current_response.clear();
+                    state.suggestion.display.clear();
+                    state.recalculate_tokens();
+                    state.shell.running = true;
+                    let tx_c = tx.clone();
+                    let ws = state.workspace.clone();
+                    tokio::spawn(async move {
+                        self::chat::run_shell_command(&cmd, &ws, &tx_c).await;
+                    });
+                }
+                return false;
+            }
+
+            // Shell mode: all input is a command
+            if state.active_mode == WorkMode::Shell {
+                state.push_history(query.clone());
+                state.messages.push(Message { role: "user".to_string(), content: format!("$ {}", query) });
+                state.input.clear();
+                state.cursor_position = 0;
+                state.is_loading = true;
+                state.current_response.clear();
+                state.suggestion.display.clear();
+                state.recalculate_tokens();
+                state.shell.running = true;
+                let tx_c = tx.clone();
+                let ws = state.workspace.clone();
+                tokio::spawn(async move {
+                    self::chat::run_shell_command(&query, &ws, &tx_c).await;
+                });
                 return false;
             }
 

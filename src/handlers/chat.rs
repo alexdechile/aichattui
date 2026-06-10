@@ -117,3 +117,73 @@ pub fn send_enriched_prompt(state: &mut AppState, tx: &mpsc::UnboundedSender<Tui
         stream_aichat(&final_prompt, &model, &sname, code, exec, &system_prompt, &tx_c, TuiEvent::ChatChunk, TuiEvent::ChatDone).await;
     });
 }
+
+pub async fn run_shell_command(
+    command: &str,
+    workspace: &str,
+    tx: &mpsc::UnboundedSender<TuiEvent>,
+) {
+    let mut child = match Command::new("bash")
+        .arg("-c")
+        .arg(command)
+        .current_dir(workspace)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = tx.send(TuiEvent::ShellDone(Err(e.to_string())));
+            return;
+        }
+    };
+
+    let pid = child.id().unwrap_or(0);
+    let _ = tx.send(TuiEvent::ShellPid(pid));
+
+    let mut buf = [0u8; 4096];
+
+    // Read stdout
+    if let Some(mut r) = child.stdout.take() {
+        loop {
+            match r.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    let s = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let _ = tx.send(TuiEvent::ShellChunk(s));
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    // Read stderr
+    if let Some(mut r) = child.stderr.take() {
+        loop {
+            match r.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    let s = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let _ = tx.send(TuiEvent::ShellChunk(s));
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    let status = child.wait().await;
+    match status {
+        Ok(s) => {
+            if let Some(code) = s.code() {
+                if code != 0 {
+                    let _ = tx.send(TuiEvent::ShellChunk(format!("\n⎈ Exit: {}", code)));
+                }
+            }
+            let _ = tx.send(TuiEvent::ShellDone(Ok(())));
+        }
+        Err(e) => {
+            let _ = tx.send(TuiEvent::ShellDone(Err(e.to_string())));
+        }
+    }
+}

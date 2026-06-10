@@ -19,9 +19,10 @@ pub enum WorkMode {
     Docker,
     Android,
     Linux,
+    Shell,
 }
 
-pub const ALL_MODES: [WorkMode; 8] = [
+pub const ALL_MODES: [WorkMode; 9] = [
     WorkMode::Text,
     WorkMode::Code,
     WorkMode::Web,
@@ -30,6 +31,7 @@ pub const ALL_MODES: [WorkMode; 8] = [
     WorkMode::Docker,
     WorkMode::Android,
     WorkMode::Linux,
+    WorkMode::Shell,
 ];
 
 impl WorkMode {
@@ -42,7 +44,8 @@ impl WorkMode {
             WorkMode::Image => WorkMode::Docker,
             WorkMode::Docker => WorkMode::Android,
             WorkMode::Android => WorkMode::Linux,
-            WorkMode::Linux => WorkMode::Text,
+            WorkMode::Linux => WorkMode::Shell,
+            WorkMode::Shell => WorkMode::Text,
         }
     }
 
@@ -56,6 +59,7 @@ impl WorkMode {
             WorkMode::Docker => "🐳",
             WorkMode::Android => "📱",
             WorkMode::Linux => "🐧",
+            WorkMode::Shell => "⎈",
         }
     }
 
@@ -69,6 +73,7 @@ impl WorkMode {
             WorkMode::Docker => "Docker",
             WorkMode::Android => "Android",
             WorkMode::Linux => "Linux",
+            WorkMode::Shell => "Shell",
         }
     }
 
@@ -82,6 +87,7 @@ impl WorkMode {
             WorkMode::Docker => Color::Blue,
             WorkMode::Android => Color::LightGreen,
             WorkMode::Linux => Color::Rgb(200, 140, 30),
+            WorkMode::Shell => Color::Rgb(0, 200, 200),
         }
     }
 
@@ -113,6 +119,7 @@ impl WorkMode {
                 "Prefiere soluciones POSIX portables. ",
                 "Prohíbo sugerir: chmod 777, kill -9 como primera opción, apt-get sin -y en scripts.",
             ),
+            WorkMode::Shell => "",
         }
     }
 
@@ -247,6 +254,15 @@ pub fn detect_intent(prompt: &str) -> Option<WorkMode> {
         || lower.contains("grep") || lower.contains("awk") || lower.contains("sed")
     {
         return Some(WorkMode::Linux);
+    }
+
+    if lower.contains("ejecuta") || lower.contains("run ")
+        || lower.contains("comando") || lower.contains("ejecutar")
+        || lower.contains("execute") || lower.contains("comandos de consola")
+        || lower.contains("terminal command") || lower.contains("shell")
+        || lower.starts_with("!") || lower.starts_with("bash")
+    {
+        return Some(WorkMode::Shell);
     }
 
     if lower.contains("implementa") || (lower.contains("funcion") && lower.contains("escribe"))

@@ -133,7 +133,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         log::log(&format!("TREE_KEY {:?}", key.code));
                         handlers::handle_tree_key(key, &mut state, &tx);
                     } else if state.is_loading {
-                        if key.code == KeyCode::Esc { state.is_loading = false; state.set_status("Cancelado.", 3); }
+                        if key.code == KeyCode::Esc {
+                            if state.shell.running {
+                                if let Some(pid) = state.shell.pid {
+                                    let _ = std::process::Command::new("kill").arg("-TERM").arg(pid.to_string()).spawn();
+                                }
+                                state.shell.running = false;
+                                state.shell.pid = None;
+                            }
+                            state.is_loading = false;
+                            state.current_response.clear();
+                            state.set_status("Cancelado.", 3);
+                        }
                     } else {
                         if handlers::handle_normal_key(key, &mut state, &tx).await { break; }
                     }
@@ -219,6 +230,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 TuiEvent::ModelsUpdated(models) => {
                     state.available_models = models;
                     state.set_status("Lista de modelos actualizada.", 3);
+                }
+                TuiEvent::ShellChunk(chunk) => {
+                    state.current_response.push_str(&chunk);
+                    state.scroll_offset = 99999;
+                }
+                TuiEvent::ShellPid(pid) => {
+                    state.shell.pid = Some(pid);
+                }
+                TuiEvent::ShellDone(res) => {
+                    state.shell.running = false;
+                    state.shell.pid = None;
+                    state.is_loading = false;
+                    match res {
+                        Ok(()) => {
+                            let response = std::mem::take(&mut state.current_response);
+                            state.messages.push(Message { role: "assistant".to_string(), content: response });
+                            let s = SessionFile { model: Some(state.active_model.clone()), messages: state.messages.clone() };
+                            let _ = session::save_session(&state.active_session, &s);
+                            state.recalculate_tokens();
+                            state.set_status("⎈ Comando completado.", 3);
+                        }
+                        Err(e) => {
+                            state.current_response.clear();
+                            state.set_status(&format!("⎈ Error: {}", e), 5);
+                        }
+                    }
+                    state.scroll_offset = 99999;
                 }
             }
         } else { break; }

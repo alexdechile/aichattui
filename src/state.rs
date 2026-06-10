@@ -30,6 +30,9 @@ pub enum TuiEvent {
     ModelsUpdated(Vec<String>),
     RagProgress(String),
     RagDone(Result<usize, String>),
+    ShellChunk(String),
+    ShellPid(u32),
+    ShellDone(Result<(), String>),
     Tick,
 }
 
@@ -287,6 +290,11 @@ pub struct RagState {
     pub status: String,
 }
 
+pub struct ShellState {
+    pub running: bool,
+    pub pid: Option<u32>,
+}
+
 // ── AppState ──
 
 pub struct AppState {
@@ -325,6 +333,7 @@ pub struct AppState {
     pub session_list: Vec<String>,
 
     pub rag: RagState,
+    pub shell: ShellState,
 
     // Grouped sub-states
     pub interview: InterviewState,
@@ -450,6 +459,10 @@ impl AppState {
                 chunk_count: 0,
                 indexing: false,
                 status: String::new(),
+            },
+            shell: ShellState {
+                running: false,
+                pid: None,
             },
             suggestion: SuggestionState {
                 display: String::new(),
