@@ -6,6 +6,7 @@ use ratatui::{
     Frame,
 };
 use crate::state::{AppAction, AppState, PALETTE_COMMANDS, ToolbarButton, WIZARD_TYPES};
+use similar::ChangeTag;
 
 pub fn shorten_model_name(name: &str) -> String {
     if name == "[auto]" {
@@ -115,9 +116,9 @@ pub fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
 pub fn render(frame: &mut Frame, state: &mut AppState) {
     let size = frame.area();
     crate::log::log(&format!("RENDER size={}x{} tree={} focus={} scroll={}",
-        size.width, size.height, state.show_file_tree, state.tree_focused, state.scroll_offset));
+        size.width, size.height, state.tree.show, state.tree.focused, state.scroll_offset));
 
-    if state.show_file_tree {
+    if state.tree.show {
         let main_split = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(30), Constraint::Percentage(70)])
@@ -143,27 +144,29 @@ pub fn render(frame: &mut Frame, state: &mut AppState) {
     }
 
     if state.show_model_popup { render_model_popup(frame, state, size); }
-    if state.show_session_popup { render_session_popup(frame, state, size); }
-    if state.show_btw_popup { render_btw_popup(frame, state, size); }
-    if state.show_palette { render_palette(frame, state, size); }
-    if state.show_provider_browser { render_provider_browser(frame, state, size); }
-    if state.show_wizard { render_wizard(frame, state, size); }
-    if state.show_save_popup { render_save_popup(frame, state, size); }
-    if state.show_file_preview { render_file_preview(frame, state, size); }
+    if state.session.show { render_session_popup(frame, state, size); }
+    if state.btw.show { render_btw_popup(frame, state, size); }
+    if state.palette.show { render_palette(frame, state, size); }
+    if state.providers.show { render_provider_browser(frame, state, size); }
+    if state.wizard.show { render_wizard(frame, state, size); }
+    if state.save.show_popup { render_save_popup(frame, state, size); }
+    if state.preview.show { render_file_preview(frame, state, size); }
     if state.pending_outside_write.is_some() { render_outside_write_popup(frame, state, size); }
     if state.show_mode_popup { render_mode_popup(frame, state, size); }
     if state.show_image_path_popup { render_image_path_popup(frame, state, size); }
     if state.show_help { render_help_popup(frame, state, size); }
+    if state.interview.show { render_interview_popup(frame, state, size); }
+    if state.diff.show { render_diff_popup(frame, state, size); }
 
-    if state.show_btw_popup {
+    if state.btw.show {
         let popup_area = centered_rect(70, 40, size);
-        frame.set_cursor_position((popup_area.x + 3 + state.btw_cursor as u16, popup_area.y + 2));
-    } else if state.show_session_popup && state.show_new_session_input {
+        frame.set_cursor_position((popup_area.x + 3 + state.btw.cursor as u16, popup_area.y + 2));
+    } else if state.session.show && state.session.show_new_input {
         let popup_area = centered_rect(50, 50, size);
-        frame.set_cursor_position((popup_area.x + 3 + state.new_session_name.len() as u16, popup_area.y + 2));
-    } else if state.show_palette {
+        frame.set_cursor_position((popup_area.x + 3 + state.session.new_name.len() as u16, popup_area.y + 2));
+    } else if state.palette.show {
         let popup_area = centered_rect(60, 45, size);
-        frame.set_cursor_position((popup_area.x + 2 + state.palette_filter.len() as u16, popup_area.y + 1));
+        frame.set_cursor_position((popup_area.x + 2 + state.palette.filter.len() as u16, popup_area.y + 1));
     }
 }
 
@@ -185,8 +188,28 @@ fn render_top_bar(frame: &mut Frame, state: &AppState, area: Rect) {
         Span::styled(" TOKENS: ", Style::default().fg(Color::White).bg(Color::Magenta).add_modifier(Modifier::BOLD)),
         Span::styled(format!(" {} (est.) ", state.tokens_consumed), Style::default().fg(Color::White).bg(Color::DarkGray)),
         Span::raw("  "),
-        Span::styled(" Ctrl+P ", Style::default().fg(Color::Black).bg(Color::Rgb(100, 100, 100)).add_modifier(Modifier::BOLD)),
     ];
+
+    let mut spans = spans;
+
+    if state.rag.enabled && state.rag.chunk_count > 0 {
+        let rag_color = if state.rag.indexing { Color::Yellow } else { Color::Rgb(100, 200, 100) };
+        spans.push(Span::styled(" RAG: ", Style::default().fg(Color::Black).bg(rag_color).add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(format!(" {} ", state.rag.chunk_count), Style::default().fg(Color::White).bg(Color::DarkGray)));
+        spans.push(Span::raw("  "));
+    } else if state.rag.indexing {
+        spans.push(Span::styled(" RAG: ", Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(" indexando... ", Style::default().fg(Color::White).bg(Color::DarkGray)));
+        spans.push(Span::raw("  "));
+    }
+
+    if !state.preview_url.is_empty() {
+        spans.push(Span::styled(" PREVIEW: ", Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(format!(" {} ", state.preview_url), Style::default().fg(Color::White).bg(Color::DarkGray)));
+        spans.push(Span::raw("  "));
+    }
+    spans.push(Span::styled(" Ctrl+P ", Style::default().fg(Color::Black).bg(Color::Rgb(100, 100, 100)).add_modifier(Modifier::BOLD)));
+
     frame.render_widget(Paragraph::new(Line::from(spans)).style(Style::default().bg(Color::Reset)), area);
 }
 
@@ -236,8 +259,8 @@ fn render_chat(frame: &mut Frame, state: &mut AppState, area: Rect) {
 fn render_input(frame: &mut Frame, state: &mut AppState, area: Rect) {
     let title = if !state.status_message.is_empty() {
         format!(" [{}] ", state.status_message)
-    } else if !state.model_suggestion.is_empty() {
-        format!(" {} → presiona F2 para cambiar ", state.model_suggestion)
+    } else if !state.suggestion.display.is_empty() {
+        format!(" {} → presiona F2 para cambiar ", state.suggestion.display)
     } else {
         " Tu Mensaje (Enter enviar, Ctrl+P/F1, F2-F10, Ctrl+B árbol) ".to_string()
     };
@@ -246,7 +269,7 @@ fn render_input(frame: &mut Frame, state: &mut AppState, area: Rect) {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(if !state.status_message.is_empty() { Color::LightGreen } else { Color::Green }));
     frame.render_widget(Paragraph::new(state.input.as_str()).block(block), area);
-    if !state.is_loading && !state.show_model_popup && !state.show_session_popup && !state.show_btw_popup && !state.show_palette && !state.show_provider_browser && !state.show_wizard && !state.show_save_popup && !state.show_file_preview && !(state.show_file_tree && state.tree_focused) {
+    if !state.is_loading && !state.show_model_popup && !state.session.show && !state.btw.show && !state.palette.show && !state.providers.show && !state.wizard.show && !state.save.show_popup && !state.preview.show && !(state.tree.show && state.tree.focused) {
         frame.set_cursor_position((area.x + 1 + state.cursor_position as u16, area.y + 1));
     }
 }
@@ -277,10 +300,14 @@ fn render_bottom_bar(frame: &mut Frame, state: &AppState, area: Rect) {
 }
 
 fn render_model_popup(frame: &mut Frame, state: &AppState, size: Rect) {
-    let area = centered_rect(65, 50, size);
+    let area = centered_rect(75, 50, size);
     frame.render_widget(Clear, area);
-    let items: Vec<ListItem> = state.available_models.iter().enumerate().map(|(i, m)| {
-        let style = if i == state.selected_popup_index {
+    let inner_h = (area.height.max(3) - 2) as usize;
+    let total = state.available_models.len();
+    let sel = state.selected_popup_index;
+    let scroll = if sel < inner_h / 2 { 0 } else { sel - inner_h / 2 }.min(total.saturating_sub(inner_h));
+    let items: Vec<ListItem> = state.available_models.iter().enumerate().skip(scroll).take(inner_h).map(|(orig_i, m)| {
+        let style = if orig_i == sel {
             Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD)
         } else { Style::default().fg(Color::White) };
         ListItem::new(format!("  {}", m)).style(style)
@@ -294,13 +321,13 @@ fn render_model_popup(frame: &mut Frame, state: &AppState, size: Rect) {
 fn render_session_popup(frame: &mut Frame, state: &AppState, size: Rect) {
     let area = centered_rect(50, 50, size);
     frame.render_widget(Clear, area);
-    if state.show_new_session_input {
+    if state.session.show_new_input {
         let mut c = Vec::new();
         c.push(Line::from(Span::styled(" Nombre de la nueva sesión:", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))));
         c.push(Line::from(""));
-        c.push(Line::from(Span::raw(if state.new_session_name.is_empty() {
+        c.push(Line::from(Span::raw(if state.session.new_name.is_empty() {
             " (escribe y Enter) ".to_string()
-        } else { format!(" > {}", state.new_session_name) })));
+        } else { format!(" > {}", state.session.new_name) })));
         c.push(Line::from(""));
         c.push(Line::from(Span::styled(" [Enter] crear  [Esc] cancelar", Style::default().fg(Color::DarkGray))));
         let block = Block::default()
@@ -334,23 +361,23 @@ fn render_btw_popup(frame: &mut Frame, state: &AppState, size: Rect) {
     let mut c = Vec::new();
     c.push(Line::from(Span::styled(" Consulta paralela (BTW):", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))));
     c.push(Line::from(""));
-    let display = if !state.btw_loading {
-        let mut chars: Vec<char> = state.btw_input.chars().collect();
-        if state.btw_cursor < chars.len() { chars[state.btw_cursor] = '█'; }
+    let display = if !state.btw.loading {
+        let mut chars: Vec<char> = state.btw.input.chars().collect();
+        if state.btw.cursor < chars.len() { chars[state.btw.cursor] = '█'; }
         format!(" > {}", chars.into_iter().collect::<String>())
-    } else { format!(" > {}", state.btw_input) };
+    } else { format!(" > {}", state.btw.input) };
     c.push(Line::from(Span::raw(display)));
-    if state.btw_loading && !state.btw_response.is_empty() {
+    if state.btw.loading && !state.btw.response.is_empty() {
         c.push(Line::from(""));
         c.push(Line::from(Span::styled(" Respuesta:", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))));
-        for line in state.btw_response.lines() { c.push(Line::from(Span::raw(format!("  {}", line)))); }
+        for line in state.btw.response.lines() { c.push(Line::from(Span::raw(format!("  {}", line)))); }
         c.push(Line::from(""));
         c.push(Line::from(Span::styled(" █ Generando...", Style::default().fg(Color::Green))));
-    } else if !state.btw_response.is_empty() {
+    } else if !state.btw.response.is_empty() {
         c.push(Line::from(""));
         c.push(Line::from(Span::styled(" Respuesta:", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))));
-        for line in state.btw_response.lines() { c.push(Line::from(Span::raw(format!("  {}", line)))); }
-    } else if !state.btw_loading {
+        for line in state.btw.response.lines() { c.push(Line::from(Span::raw(format!("  {}", line)))); }
+    } else if !state.btw.loading {
         c.push(Line::from(""));
         c.push(Line::from(Span::styled(" [Enter] enviar  [Esc] cerrar", Style::default().fg(Color::DarkGray))));
     }
@@ -364,17 +391,17 @@ fn render_palette(frame: &mut Frame, state: &AppState, size: Rect) {
     let area = centered_rect(60, 45, size);
     frame.render_widget(Clear, area);
     let mut c = Vec::new();
-    let filter_display = if state.palette_filter.is_empty() { " > ".to_string() } else { format!(" > {}", state.palette_filter) };
+    let filter_display = if state.palette.filter.is_empty() { " > ".to_string() } else { format!(" > {}", state.palette.filter) };
     c.push(Line::from(Span::styled(filter_display, Style::default().fg(Color::White).bg(Color::DarkGray))));
     c.push(Line::from(Span::styled(
-        format!(" {} commands", state.palette_filtered.len()),
+        format!(" {} commands", state.palette.filtered.len()),
         Style::default().fg(Color::DarkGray),
     )));
     let max_visible = (area.height.saturating_sub(4)) as usize;
-    let scroll_off = if state.palette_selected >= max_visible { state.palette_selected - max_visible + 1 } else { 0 };
-    for (disp_i, &idx) in state.palette_filtered.iter().enumerate().skip(scroll_off).take(max_visible) {
+    let scroll_off = if state.palette.selected >= max_visible { state.palette.selected - max_visible + 1 } else { 0 };
+    for (disp_i, &idx) in state.palette.filtered.iter().enumerate().skip(scroll_off).take(max_visible) {
         let item = &PALETTE_COMMANDS[idx];
-        let is_sel = disp_i == state.palette_selected;
+        let is_sel = disp_i == state.palette.selected;
         let name_style = if is_sel {
             Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD)
         } else { Style::default().fg(Color::White) };
@@ -397,12 +424,12 @@ fn render_provider_browser(frame: &mut Frame, state: &AppState, size: Rect) {
     let area = centered_rect(65, 50, size);
     frame.render_widget(Clear, area);
     let mut c = Vec::new();
-    let sel = state.browser_selected;
-    if state.browser_providers.is_empty() {
+    let sel = state.providers.selected;
+    if state.providers.entries.is_empty() {
         c.push(Line::from(Span::styled(" No hay providers configurados.", Style::default().fg(Color::White))));
         c.push(Line::from(Span::styled(" Usa Ctrl+P > \"Add Provider\" para agregar uno.", Style::default().fg(Color::DarkGray))));
-    } else if sel < state.browser_providers.len() {
-        let p = &state.browser_providers[sel];
+    } else if sel < state.providers.entries.len() {
+        let p = &state.providers.entries[sel];
         c.push(Line::from(Span::styled(format!(" Provider: {} ({})", p.name, p.type_name),
             Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))));
         c.push(Line::from(Span::styled(format!(" API Base: {}", p.api_base), Style::default().fg(Color::DarkGray))));
@@ -428,11 +455,11 @@ fn render_wizard(frame: &mut Frame, state: &AppState, size: Rect) {
     c.push(Line::from(Span::styled(" Asistente: Agregar Provider ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))));
     c.push(Line::from(""));
 
-    if state.wizard_step == 0 {
+    if state.wizard.step == 0 {
         c.push(Line::from(Span::styled(" Selecciona el tipo de provider:", Style::default().fg(Color::White))));
         c.push(Line::from(""));
         for (i, (_, label, _, _)) in WIZARD_TYPES.iter().enumerate() {
-            let style = if i == state.wizard_type_idx {
+            let style = if i == state.wizard.type_idx {
                 Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD)
             } else { Style::default().fg(Color::White) };
             c.push(Line::from(Span::raw(format!("  {}", label)).style(style)));
@@ -441,13 +468,13 @@ fn render_wizard(frame: &mut Frame, state: &AppState, size: Rect) {
         c.push(Line::from(Span::styled(" [Up/Down] seleccionar  [Enter] siguiente  [Esc] cancelar", Style::default().fg(Color::DarkGray))));
     } else {
         let prompts = ["Nombre del provider:", "API Base URL:", "API Key:", "Modelos (separados por coma):"];
-        let prompt_idx = state.wizard_step - 1;
-        let values = [&state.wizard_name, &state.wizard_api_base, &state.wizard_api_key, &state.wizard_models];
-        c.push(Line::from(Span::styled(format!(" Paso {}/4: {}", state.wizard_step, prompts[prompt_idx]),
+        let prompt_idx = state.wizard.step - 1;
+        let values = [&state.wizard.name, &state.wizard.api_base, &state.wizard.api_key, &state.wizard.models];
+        c.push(Line::from(Span::styled(format!(" Paso {}/4: {}", state.wizard.step, prompts[prompt_idx]),
             Style::default().fg(Color::White).add_modifier(Modifier::BOLD))));
         c.push(Line::from(""));
-        c.push(Line::from(Span::raw(format!(" > {}", state.wizard_input))));
-        if state.wizard_input.is_empty() && prompt_idx < 4 {
+        c.push(Line::from(Span::raw(format!(" > {}", state.wizard.input))));
+        if state.wizard.input.is_empty() && prompt_idx < 4 {
             let def = values[prompt_idx];
             if !def.is_empty() {
                 c.push(Line::from(Span::styled(format!(" (default: {})", def), Style::default().fg(Color::DarkGray))));
@@ -463,19 +490,19 @@ fn render_wizard(frame: &mut Frame, state: &AppState, size: Rect) {
 }
 
 fn render_file_tree(frame: &mut Frame, state: &AppState, area: Rect) {
-    let border_style = if state.tree_focused {
+    let border_style = if state.tree.focused {
         Style::default().fg(Color::Cyan)
     } else {
         Style::default().fg(Color::DarkGray)
     };
-    let hint = if state.tree_focused {
+    let hint = if state.tree.focused {
         " ↑↓→←/Ent/Back/r"
     } else {
         " Ctrl+B foco"
     };
     let block = Block::default()
         .title(Span::styled(
-            format!("{} {} {}", if state.tree_focused { "▶" } else { "📁" }, "Workspace", hint),
+            format!("{} {} {}", if state.tree.focused { "▶" } else { "📁" }, "Workspace", hint),
             Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
         ))
         .borders(Borders::ALL)
@@ -484,8 +511,8 @@ fn render_file_tree(frame: &mut Frame, state: &AppState, area: Rect) {
     frame.render_widget(block, area);
 
     let mut lines: Vec<Line> = Vec::new();
-    for (i, entry) in state.file_tree_entries.iter().enumerate() {
-        let selected = i == state.file_tree_selected && state.tree_focused;
+    for (i, entry) in state.tree.entries.iter().enumerate() {
+        let selected = i == state.tree.selected && state.tree.focused;
         let prefix = if entry.is_dir { "📁 " } else { "  " };
         let display = if entry.is_dir {
             format!("{}/", entry.name)
@@ -508,7 +535,7 @@ fn render_file_tree(frame: &mut Frame, state: &AppState, area: Rect) {
 }
 
 fn render_save_popup(frame: &mut Frame, state: &AppState, size: Rect) {
-    crate::log::log(&format!("RENDER save_popup blocks={} sel={}", state.pending_blocks.len(), state.save_selected));
+    crate::log::log(&format!("RENDER save_popup blocks={} sel={}", state.save.blocks.len(), state.save.selected));
     let area = centered_rect(65, 45, size);
     frame.render_widget(Clear, area);
     let mut c = Vec::new();
@@ -517,11 +544,11 @@ fn render_save_popup(frame: &mut Frame, state: &AppState, size: Rect) {
         Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
     )));
     c.push(Line::from(""));
-    if state.pending_blocks.is_empty() {
+    if state.save.blocks.is_empty() {
         c.push(Line::from(Span::styled(" (sin bloques)", Style::default().fg(Color::DarkGray))));
     }
-    for (i, block) in state.pending_blocks.iter().enumerate() {
-        let sel = i == state.save_selected;
+    for (i, block) in state.save.blocks.iter().enumerate() {
+        let sel = i == state.save.selected;
         let style = if sel {
             Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD)
         } else {
@@ -548,7 +575,7 @@ fn render_save_popup(frame: &mut Frame, state: &AppState, size: Rect) {
         )));
         c.push(Line::from(""));
     }
-    let total = state.pending_blocks.len();
+    let total = state.save.blocks.len();
     let hint = if total > 1 {
         " [s] guardar todos  [Enter] este  [↑↓]  [Esc] salir"
     } else {
@@ -566,10 +593,10 @@ fn render_file_preview(frame: &mut Frame, state: &AppState, size: Rect) {
     let area = centered_rect(75, 75, size);
     frame.render_widget(Clear, area);
 
-    let path_display = if state.preview_path.len() > 50 {
-        format!("...{}", &state.preview_path[state.preview_path.len()-47..])
+    let path_display = if state.preview.path.len() > 50 {
+        format!("...{}", &state.preview.path[state.preview.path.len()-47..])
     } else {
-        state.preview_path.clone()
+        state.preview.path.clone()
     };
 
     let title = format!(" {} — [c] copiar [r] reemplazar [Esc]", path_display);
@@ -582,13 +609,13 @@ fn render_file_preview(frame: &mut Frame, state: &AppState, size: Rect) {
 
     let inner_h = inner.height as usize;
     let max_content = inner_h;
-    let total = state.preview_content.lines().count();
+    let total = state.preview.content.lines().count();
     let truncated = if total > max_content {
         let take = max_content.saturating_sub(1);
-        let lines: Vec<&str> = state.preview_content.lines().take(take).collect();
+        let lines: Vec<&str> = state.preview.content.lines().take(take).collect();
         format!("{}\n↕ {} líneas total", lines.join("\n"), total)
     } else {
-        state.preview_content.clone()
+        state.preview.content.clone()
     };
 
     let content = Paragraph::new(truncated)
@@ -598,7 +625,7 @@ fn render_file_preview(frame: &mut Frame, state: &AppState, size: Rect) {
 }
 
 fn render_help_popup(frame: &mut Frame, _state: &AppState, size: Rect) {
-    let area = left_rect(55, 88, size);
+    let area = left_rect(60, 95, size);
     frame.render_widget(Clear, area);
     let mut lines: Vec<Line> = Vec::new();
 
@@ -607,11 +634,11 @@ fn render_help_popup(frame: &mut Frame, _state: &AppState, size: Rect) {
     macro_rules! d { ($s:expr) => { Span::styled($s, Style::default().fg(Color::White)) }; }
     macro_rules! m { ($s:expr) => { Span::styled($s, Style::default().fg(Color::DarkGray)) }; }
 
-    lines.push(Line::from(vec![h!("  GENERAL"), m!("  (F1 / ? / Ctrl+P > Help)")]));
+    lines.push(Line::from(vec![h!("  GENERAL"), m!("  (F1 / ? / Ctrl+P)" )]));
     lines.push(Line::from(vec![k!("  F1 / ?"), d!("  Abrir esta ayuda")]));
     lines.push(Line::from(vec![k!("  F11"), d!("  Cambiar modo de trabajo")]));
     lines.push(Line::from(vec![k!("  /mode <name>"), d!("  Cambiar modo desde input")]));
-    lines.push(Line::from(vec![k!("  Ctrl+P"), d!("  Command palette")]));
+    lines.push(Line::from(vec![k!("  Ctrl+P"), d!("  Command palette (modelo, sesión, provider…)" )]));
     lines.push(Line::from(vec![k!("  Ctrl+B"), d!("  File tree sidebar")]));
     lines.push(Line::from(vec![k!("  Esc Esc"), d!("  Salir del TUI")]));
     lines.push(Line::from(Span::raw("")));
@@ -619,43 +646,62 @@ fn render_help_popup(frame: &mut Frame, _state: &AppState, size: Rect) {
     lines.push(Line::from(h!("  CHAT")));
     lines.push(Line::from(vec![k!("  Enter"), d!("  Enviar mensaje")]));
     lines.push(Line::from(vec![k!("  ↑↓"), d!("  Historial de prompts")]));
-    lines.push(Line::from(vec![k!("  Ctrl+↑↓ / PgUp/PgDn"), d!("  Scroll")]));
-    lines.push(Line::from(vec![k!("  F2"), d!("  Cambiar modelo")]));
-    lines.push(Line::from(vec![k!("  F3"), d!("  Comprimir sesión")]));
-    lines.push(Line::from(vec![k!("  F4"), d!("  BTW — consulta paralela")]));
+    lines.push(Line::from(vec![k!("  PgUp/PgDn"), d!("  Scroll vertical")]));
+    lines.push(Line::from(vec![k!("  F2"), d!("  Cambiar modelo activo")]));
+    lines.push(Line::from(vec![k!("  F3"), d!("  Comprimir sesión (ahorra tokens)" )]));
+    lines.push(Line::from(vec![k!("  F4"), d!("  BTW — consulta paralela sin contexto")]));
     lines.push(Line::from(vec![k!("  F5"), d!("  Toggle code-only")]));
     lines.push(Line::from(vec![k!("  F6"), d!("  Toggle exec mode")]));
-    lines.push(Line::from(vec![k!("  F7"), d!("  Sesiones")]));
-    lines.push(Line::from(vec![k!("  F8"), d!("  Sugerir modelo")]));
-    lines.push(Line::from(vec![k!("  F9"), d!("  Limpiar sesión")]));
+    lines.push(Line::from(vec![k!("  F7"), d!("  Seleccionar / crear sesión")]));
+    lines.push(Line::from(vec![k!("  F8"), d!("  Sugerir modelo según prompt")]));
+    lines.push(Line::from(vec![k!("  F9"), d!("  Limpiar sesión actual")]));
+    lines.push(Line::from(vec![k!("  F10"), d!("  Toggle YOLO mode (salir sin confirmar)" )]));
+    lines.push(Line::from(Span::raw("")));
+
+    lines.push(Line::from(h!("  ENTREVISTA DE CONTEXTO")));
+    lines.push(Line::from(vec![m!("  Al enviar un prompt, el assistant detecta")]));
+    lines.push(Line::from(vec![m!("  archivos .md del proyecto y hace preguntas")]));
+    lines.push(Line::from(vec![k!("  Enter"), d!("  Responder / avanzar")]));
+    lines.push(Line::from(vec![k!("  Esc"), d!("  Saltar entrevista y enviar igual")]));
     lines.push(Line::from(Span::raw("")));
 
     lines.push(Line::from(h!("  FILE TREE (Ctrl+B)")));
     lines.push(Line::from(vec![k!("  ↑↓"), d!("  Navegar")]));
-    lines.push(Line::from(vec![k!("  → / Enter"), d!("  Expandir dir / abrir archivo")]));
-    lines.push(Line::from(vec![k!("  ← / Backspace"), d!("  Subir directorio")]));
-    lines.push(Line::from(vec![k!("  r"), d!("  Refrescar listado")]));
+    lines.push(Line::from(vec![k!("  Enter"), d!("  Abrir archivo / expandir directorio")]));
+    lines.push(Line::from(vec![k!("  Backspace"), d!("  Subir un nivel")]));
     lines.push(Line::from(vec![k!("  Ctrl+B"), d!("  Cambiar foco árbol ↔ input")]));
     lines.push(Line::from(vec![k!("  Esc"), d!("  Cerrar árbol")]));
     lines.push(Line::from(Span::raw("")));
 
-    lines.push(Line::from(h!("  PREVIEW / SAVE")));
-    lines.push(Line::from(vec![k!("  c"), d!("  Copiar preview a input (contexto)")]));
-    lines.push(Line::from(vec![k!("  r"), d!("  Reemplazar input con preview")]));
-    lines.push(Line::from(vec![k!("  s"), d!("  Guardar todos los bloques")]));
+    lines.push(Line::from(h!("  COMMAND PALETTE (Ctrl+P)")));
+    lines.push(Line::from(vec![d!("  Switch Model        F2")]));
+    lines.push(Line::from(vec![d!("  Switch Session      F7")]));
+    lines.push(Line::from(vec![d!("  Add Provider        —")]));
+    lines.push(Line::from(vec![d!("  View Providers      —")]));
+    lines.push(Line::from(vec![d!("  Compress Session    F3")]));
+    lines.push(Line::from(vec![d!("  Clear Session       F9")]));
+    lines.push(Line::from(vec![d!("  Toggle Code/Exec    F5/F6")]));
+    lines.push(Line::from(vec![d!("  Toggle YOLO         F10")]));
+    lines.push(Line::from(vec![d!("  Start/Stop Preview  —")]));
     lines.push(Line::from(Span::raw("")));
 
-    lines.push(Line::from(h!("  WORK MODES")));
+    lines.push(Line::from(h!("  FLUJOS DE TRABAJO")));
+    lines.push(Line::from(vec![h!("  Code review rápido:"), m!("  F5 → pegar código → Enter")]));
+    lines.push(Line::from(vec![h!("  Bugfix con contexto:"), m!("  describir bug → responder entrevista → solución contextual")]));
+    lines.push(Line::from(vec![h!("  BTW paralelo:"), m!("  F4 → consulta corta → Esc para volver al chat principal")]));
+    lines.push(Line::from(vec![h!("  Multi-modelo:"), m!("  F7 crear sesión por modelo, alternar con F2")]));
+    lines.push(Line::from(vec![h!("  Image gen:"), m!("  F11 hasta Image, o /mode image → prompt")]));
+    lines.push(Line::from(vec![h!("  Guardar bloques:"), m!("  s en preview → seleccionar bloque → Enter para escribir")]));
+    lines.push(Line::from(vec![h!("  Research:"), m!("  F11 → Research → preguntar con web_search automática")]));
+    lines.push(Line::from(vec![h!("  YOLO mode:"), m!("  F10 ON → escribir fuera del workspace sin confirmar")]));
+    lines.push(Line::from(Span::raw("")));
+
+    lines.push(Line::from(h!("  WORK MODES (F11 o /mode)")));
     lines.push(Line::from(vec![k!("  ✍️ Text"), d!("  Conversación general (default)")]));
-    lines.push(Line::from(vec![k!("  💻 Code"), d!("  Asistente de código con herramientas")]));
-    lines.push(Line::from(vec![k!("  🌐 Web"), d!("  Diseñador web (HTML/CSS/JS)")]));
+    lines.push(Line::from(vec![k!("  💻 Code"), d!("  Código con herramientas")]));
+    lines.push(Line::from(vec![k!("  🌐 Web"), d!("  Diseño web (HTML/CSS/JS)")]));
     lines.push(Line::from(vec![k!("  🔍 Research"), d!("  Investigación con web_search")]));
-    lines.push(Line::from(vec![k!("  🎨 Image"), d!("  Generar imagen vía DeepInfra FLUX")]));
-    lines.push(Line::from(Span::raw("")));
-
-    lines.push(Line::from(h!("  INPUT HISTORY")));
-    lines.push(Line::from(vec![k!("  ↑ / ↓"), d!("  Navegar historial de mensajes enviados")]));
-    lines.push(Line::from(vec![k!("  Ctrl+↑ / Ctrl+↓"), d!("  Scroll de chat")]));
+    lines.push(Line::from(vec![k!("  🎨 Image"), d!("  Generar imagen (DeepInfra FLUX)" )]));
 
     let block = Block::default()
         .title(Span::styled(" Ayuda / Atajos ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)))
@@ -750,4 +796,103 @@ fn render_outside_write_popup(frame: &mut Frame, state: &AppState, size: Rect) {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(Color::LightRed));
     frame.render_widget(Paragraph::new(c).block(block), area);
+}
+
+fn render_interview_popup(frame: &mut Frame, state: &AppState, size: Rect) {
+    let area = centered_rect(65, 45, size);
+    frame.render_widget(Clear, area);
+    let mut c = Vec::new();
+
+    let total = state.interview.questions.len();
+    let step = state.interview.step;
+
+    c.push(Line::from(vec![
+        Span::styled(format!(" {} ", state.active_mode.icon()), Style::default().fg(state.active_mode.color()).add_modifier(Modifier::BOLD)),
+        Span::styled(format!(" Asistente de {} ", state.active_mode.label()), Style::default().fg(state.active_mode.color()).add_modifier(Modifier::BOLD)),
+    ]));
+    c.push(Line::from(""));
+
+    if step < total {
+        let question = &state.interview.questions[step];
+        c.push(Line::from(Span::styled(format!(" Paso {} de {}:", step + 1, total), Style::default().fg(Color::Cyan))));
+        c.push(Line::from(Span::styled(format!("  {}", question.text), Style::default().fg(Color::White).add_modifier(Modifier::BOLD))));
+        c.push(Line::from(""));
+
+        if question.options.is_empty() {
+            c.push(Line::from(Span::styled(format!(" > {}", state.input), Style::default().fg(Color::Yellow))));
+            c.push(Line::from(""));
+            c.push(Line::from(Span::styled(" Escribe y presiona Enter", Style::default().fg(Color::DarkGray))));
+        } else {
+            for (i, option) in question.options.iter().enumerate() {
+                let selected = i == state.interview.selected_option;
+                let prefix = if selected { " ▶" } else { "  " };
+                let marker = if option.recommended { " ★" } else { "" };
+                let label = format!("{}{}. {}{}", prefix, i + 1, option.label, marker);
+                let style = if selected {
+                    Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD)
+                } else if option.recommended {
+                    Style::default().fg(Color::Green)
+                } else {
+                    Style::default().fg(Color::White)
+                };
+                c.push(Line::from(Span::styled(label, style)));
+                if !option.description.is_empty() {
+                    let desc_style = if selected {
+                        Style::default().fg(Color::Black).bg(Color::Yellow)
+                    } else {
+                        Style::default().fg(Color::DarkGray)
+                    };
+                    c.push(Line::from(Span::styled(format!("     {}", option.description), desc_style)));
+                }
+            }
+            c.push(Line::from(""));
+            c.push(Line::from(Span::styled(" [↑↓] navegar  [Enter] seleccionar", Style::default().fg(Color::DarkGray))));
+        }
+    }
+
+    c.push(Line::from(""));
+    c.push(Line::from(Span::styled(" [Esc] Saltar entrevista y enviar", Style::default().fg(Color::DarkGray))));
+
+    let block = Block::default()
+        .title(Span::styled(" Clarificación de Tarea ", Style::default().fg(state.active_mode.color()).add_modifier(Modifier::BOLD)))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(state.active_mode.color()));
+    frame.render_widget(Paragraph::new(c).block(block), area);
+
+    if step < total && state.interview.questions[step].options.is_empty() {
+        frame.set_cursor_position((area.x + 4 + state.cursor_position as u16, area.y + 4));
+    }
+}
+
+fn render_diff_popup(frame: &mut Frame, state: &AppState, size: Rect) {
+    let area = centered_rect(80, 80, size);
+    frame.render_widget(Clear, area);
+
+    let mut lines = Vec::new();
+    lines.push(Line::from(vec![
+        Span::styled(" 🔍 Revisar Cambios (Diff) ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+        Span::styled(format!(" Archivo: {}", state.diff.path), Style::default().fg(Color::DarkGray)),
+    ]));
+    lines.push(Line::from(""));
+
+    for (tag, text) in &state.diff.changes {
+        let (prefix, style) = match tag {
+            ChangeTag::Delete => ("-", Style::default().fg(Color::Red)),
+            ChangeTag::Insert => ("+", Style::default().fg(Color::Green)),
+            ChangeTag::Equal => (" ", Style::default().fg(Color::Gray)),
+        };
+        for line in text.lines() {
+            lines.push(Line::from(vec![
+                Span::styled(format!("{} ", prefix), style.add_modifier(Modifier::BOLD)),
+                Span::styled(line, style),
+            ]));
+        }
+    }
+
+    let block = Block::default()
+        .title(Span::styled(" [Enter] Aplicar cambios  [Esc] Cancelar ", Style::default().fg(Color::Yellow)))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Yellow));
+
+    frame.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
 }

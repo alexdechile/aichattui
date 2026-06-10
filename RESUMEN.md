@@ -1,5 +1,37 @@
 # Resumen del Proyecto — AIchat TUI
 
+## Miércoles 10 de Junio de 2026
+
+### Entrevista con Opciones Seleccionables
+
+- **Selector de opciones (↑↓ + Enter)**: Las preguntas de clarificación ahora pueden presentar opciones predefinidas. El usuario navega con ↑↓ y selecciona con Enter, en vez de escribir texto libre.
+- **Recomendación visual**: La opción recomendada se marca con `★` y se resalta en verde. Al seleccionarla, se envía su label como respuesta.
+- **Modos con opciones**: Todos los modos que tenían entrevista ahora tienen opciones concretas: Docker (lenguaje, compose, base), Android (Compose/XML, API level, red), Linux (distro, propósito, init), Code (rápido/escalable, tests), Web (estilo, framework).
+- **Preguntas mixtas**: Una entrevista puede combinar preguntas con opciones y preguntas de texto libre. Ej: Web modo tiene "propósito" (texto) + "estilo" (opciones) + "framework" (opciones).
+- **Tipos nuevos**: `InterviewQuestion` y `InterviewOption` en `state.rs`. Helpers `q()` y `opt()` en `modes.rs`.
+- **Tests**: 35 tests pasan, 0 warnings.
+
+## Martes 09 de Junio de 2026
+
+### Implementación RAG + Knowledge Bases
+
+- **RAG Engine**: Nuevo módulo `rag.rs` + `db.rs` que indexa el workspace completo con embeddings vía Ollama. Chunking 100 líneas / 20 overlap, almacenamiento persistente en SQLite (`~/.config/aichattui/rag.db`), búsqueda por similitud coseno. Se integra en el pipeline de prompts como `### CONTEXTO RECUPERADO (RAG) ###`.
+- **Knowledge Bases**: 5 archivos MD en `docs/` creados con conocimiento curado de Docker, Linux, Android y opencode. Sirven doble propósito: documentación y contexto inyectado al LLM.
+- **Modos especializados**: Agregados `Docker`, `Android` y `Linux` a `WorkMode` (ahora 8 modos). Cada uno con system prompt detallado, entrevista de clarificación, icono y detección de intención.
+- **Atajos**: F12 para re-indexar RAG. Palette commands: "Toggle RAG", "Re-index RAG".
+- **UI**: Indicador `RAG: N fragmentos` en la barra superior.
+- **Sincronización de Ollama**: Implementado comando "Sync Ollama Models" en la paleta para detectar y agregar automáticamente todos los modelos instalados localmente a `config.yaml`.
+- **Actualización Dinámica de Modelos**: La lista de modelos se refresca en caliente tras el sync, sin necesidad de reiniciar la TUI.
+- **Acceso Directo a YOLO Mode**: Agregado el comando de YOLO mode a la paleta para mejorar la visibilidad de la función (además del atajo F10).
+- **Asistente de Codificación Inteligente**: Implementado flujo de clarificación proactiva para modos `Web` y `Code`.
+- **Ingesta de Contexto MD**: Escaneo automático de archivos `.md` del workspace para alimentar al LLM.
+- **Scaffolding Multi-archivo**: Soporte para crear estructuras de carpetas completas mediante bloques de código con rutas (` ```rust:src/main.rs `).
+- **Vista de Diff Quirúrgico**: Antes de sobrescribir un archivo, la app muestra un popup con las diferencias (`+`/`-`) para revisión manual.
+- **Live Web Preview**: 
+    - Comando para iniciar servidor web local (Python) desde la paleta.
+    - Tecla rápida `v` para abrir el preview instantáneamente en el navegador.
+- **Documentación**: Actualizada la ayuda (F1) con los nuevos atajos y comandos de ingeniería.
+
 ## Domingo 07 de Junio de 2026
 - Rust + ratatui + crossterm + tokio. `aichat` 0.30.0 como backend.
 - Sesiones en `~/.config/aichat/sessions/*.yaml` (formato nativo).
@@ -40,6 +72,7 @@
 - **File Preview**: contenido con wrap, `c` copia a input, `r` reemplaza input
 - **Outside Write Guard**: popup si el path está fuera del workspace
 - **Historial de prompts**: ↑↓ recorre los últimos 50 mensajes enviados
+- **Entrevista con opciones**: Cuando la pregunta tiene opciones predefinidas, se navega con ↑↓ y se selecciona con Enter. La opción recomendada (★) se resalta en verde. Preguntas sin opciones usan texto libre.
 
 ### File Tree (Ctrl+B)
 - Sidebar 30% con listado del workspace

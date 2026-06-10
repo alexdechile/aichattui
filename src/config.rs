@@ -104,6 +104,35 @@ pub fn add_provider(
     Ok(())
 }
 
+pub fn get_ollama_base() -> Option<String> {
+    let providers = read_providers();
+    providers.iter()
+        .find(|p| p.name == "ollama" || p.api_base.contains("11434"))
+        .map(|p| {
+            let base = p.api_base.trim_end_matches('/').to_string();
+            if base.ends_with("/v1") {
+                base[..base.len() - 3].trim_end_matches('/').to_string()
+            } else {
+                base
+            }
+        })
+}
+
+pub fn get_embedding_model() -> Option<String> {
+    let providers = read_providers();
+    for p in &providers {
+        if p.name == "ollama" || p.api_base.contains("11434") {
+            // Check models with type: embedding
+            for m in &p.models {
+                if m.contains("embed") {
+                    return Some(m.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn get_deepinfra_api_key() -> Option<String> {
     let path = get_config_path();
     let content = std::fs::read_to_string(&path).ok()?;
@@ -115,4 +144,84 @@ pub fn get_deepinfra_api_key() -> Option<String> {
         }
     }
     None
+}
+
+pub fn sync_ollama_models() -> Result<usize, String> {
+    let providers = read_providers();
+    let ollama_provider = providers.iter().find(|p| p.name == "ollama" || p.api_base.contains("11434"));
+
+    if let Some(p) = ollama_provider {
+        let url = if p.api_base.ends_with("/v1") {
+            p.api_base.replace("/v1", "/api/tags")
+        } else {
+            format!("{}/api/tags", p.api_base.trim_end_matches('/'))
+        };
+
+        let output = std::process::Command::new("curl")
+            .arg("-s")
+            .arg(&url)
+            .output()
+            .map_err(|e| format!("Error ejecutando curl: {}", e))?;
+
+        if !output.status.success() {
+            return Err("Error al conectar con la API de Ollama".to_string());
+        }
+
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .map_err(|e| format!("Error parseando JSON de Ollama: {}", e))?;
+
+        let new_models: Vec<String> = json["models"]
+            .as_array()
+            .ok_or("Formato JSON de Ollama inválido")?
+            .iter()
+            .filter_map(|m| m["name"].as_str().map(|s| s.to_string()))
+            .collect();
+
+        if new_models.is_empty() {
+            return Err("No se encontraron modelos en Ollama".to_string());
+        }
+
+        let path = get_config_path();
+        let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let mut value: serde_yaml::Value = serde_yaml::from_str(&content).map_err(|e| e.to_string())?;
+
+        if let Some(clients) = value.get_mut("clients").and_then(|c| c.as_sequence_mut()) {
+            for client in clients {
+                if client.get("name").and_then(|n| n.as_str()) == Some(&p.name) {
+                    let mut models_list = Vec::new();
+                    for m_name in &new_models {
+                        let mut map = serde_yaml::Mapping::new();
+                        map.insert(
+                            serde_yaml::Value::String("name".to_string()),
+                            serde_yaml::Value::String(m_name.clone()),
+                        );
+                        if m_name.contains("embed") {
+                            map.insert(
+                                serde_yaml::Value::String("type".to_string()),
+                                serde_yaml::Value::String("embedding".to_string()),
+                            );
+                        } else {
+                            map.insert(
+                                serde_yaml::Value::String("supports_tools".to_string()),
+                                serde_yaml::Value::Bool(true),
+                            );
+                        }
+                        models_list.push(serde_yaml::Value::Mapping(map));
+                    }
+                    client.as_mapping_mut().unwrap().insert(
+                        serde_yaml::Value::String("models".to_string()),
+                        serde_yaml::Value::Sequence(models_list),
+                    );
+                    break;
+                }
+            }
+        }
+
+        let out = serde_yaml::to_string(&value).map_err(|e| e.to_string())?;
+        std::fs::write(&path, out).map_err(|e| e.to_string())?;
+
+        Ok(new_models.len())
+    } else {
+        Err("No se encontró el provider de Ollama en config.yaml".to_string())
+    }
 }

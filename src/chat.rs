@@ -12,11 +12,16 @@ pub fn extract_code_blocks(text: &str) -> Vec<CodeBlock> {
     let mut in_block = false;
     let mut language = String::new();
     let mut code = String::new();
+    let mut suggested_path = String::new();
 
     for line in text.lines() {
         if line.trim_start().starts_with("```") {
             if in_block {
-                let suggested = suggest_filename(&language, &code);
+                let suggested = if !suggested_path.is_empty() {
+                    suggested_path.clone()
+                } else {
+                    suggest_filename(&language, &code)
+                };
                 blocks.push(CodeBlock {
                     language: language.clone(),
                     code: code.trim().to_string(),
@@ -24,13 +29,18 @@ pub fn extract_code_blocks(text: &str) -> Vec<CodeBlock> {
                 });
                 language.clear();
                 code.clear();
+                suggested_path.clear();
                 in_block = false;
             } else {
                 in_block = true;
                 let rest = line.trim_start()[3..].trim();
                 // handle format: ```language:filename or ```language
-                let parts: Vec<&str> = rest.split(':').collect();
-                language = parts[0].trim().to_string();
+                if let Some(colon_idx) = rest.find(':') {
+                    language = rest[..colon_idx].trim().to_string();
+                    suggested_path = rest[colon_idx + 1..].trim().to_string();
+                } else {
+                    language = rest.to_string();
+                }
             }
         } else if in_block {
             code.push_str(line);
@@ -40,7 +50,11 @@ pub fn extract_code_blocks(text: &str) -> Vec<CodeBlock> {
 
     // handle unterminated block
     if in_block && !code.trim().is_empty() {
-        let suggested = suggest_filename(&language, &code);
+        let suggested = if !suggested_path.is_empty() {
+            suggested_path
+        } else {
+            suggest_filename(&language, &code)
+        };
         blocks.push(CodeBlock {
             language: language.clone(),
             code: code.trim().to_string(),
@@ -322,5 +336,127 @@ pub async fn compress_session(model: &str, session_name: &str) -> Result<String,
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     } else {
         Err(String::from_utf8_lossy(&output.stderr).to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_code_blocks_simple() {
+        let input = "```rust\nfn main() {}\n```";
+        let blocks = extract_code_blocks(input);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].language, "rust");
+        assert_eq!(blocks[0].code.trim(), "fn main() {}");
+    }
+
+    #[test]
+    fn test_extract_code_blocks_with_filename() {
+        let input = "```rust:src/main.rs\nfn main() {}```";
+        let blocks = extract_code_blocks(input);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].suggested_filename, "src/main.rs");
+    }
+
+    #[test]
+    fn test_extract_code_blocks_multiple() {
+        let input = "```py\nx=1\n```\n```js\ny=2\n```";
+        let blocks = extract_code_blocks(input);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].language, "py");
+        assert_eq!(blocks[1].language, "js");
+    }
+
+    #[test]
+    fn test_extract_code_blocks_unterminated() {
+        let input = "```python\nprint(1)\n";
+        let blocks = extract_code_blocks(input);
+        assert_eq!(blocks.len(), 1);
+        assert!(blocks[0].code.contains("print"));
+    }
+
+    #[test]
+    fn test_suggest_filename_via_comment() {
+        let input = "```rust\n// src/lib.rs\nfn main() {}\n```";
+        let blocks = extract_code_blocks(input);
+        assert_eq!(blocks[0].suggested_filename, "src/lib.rs");
+    }
+
+    #[test]
+    fn test_suggest_filename_by_language() {
+        let input = "```python\nprint('hello')```";
+        let blocks = extract_code_blocks(input);
+        assert_eq!(blocks[0].suggested_filename, "code.py");
+    }
+
+    #[test]
+    fn test_utf8_decoder_normal() {
+        let mut d = Utf8StreamDecoder::new();
+        assert_eq!(d.decode(b"hello"), "hello");
+        assert_eq!(d.flush(), "");
+    }
+
+    #[test]
+    fn test_utf8_decoder_multi_byte_split() {
+        let mut d = Utf8StreamDecoder::new();
+        // "ñ" is 2 bytes in UTF-8: 0xC3 0xB1
+        assert_eq!(d.decode(b"ab"), "ab");
+        // partial multi-byte
+        assert_eq!(d.decode(b"\xC3"), "");
+        assert_eq!(d.decode(b"\xB1"), "ñ");
+        assert_eq!(d.flush(), "");
+    }
+
+    #[test]
+    fn test_utf8_decoder_flush_leftover() {
+        let mut d = Utf8StreamDecoder::new();
+        assert_eq!(d.decode(b"\xC3"), "");
+        assert_eq!(d.flush(), "\u{FFFD}");
+    }
+
+    #[test]
+    fn test_build_aichat_args_default() {
+        let args = build_aichat_args("hello", "gpt-4o", "sess1", false, false, "");
+        assert!(args.contains(&"-s".to_string()));
+        assert!(args.contains(&"sess1".to_string()));
+        assert!(args.contains(&"-m".to_string()));
+        assert!(args.contains(&"gpt-4o".to_string()));
+        assert!(args.contains(&"--save-session".to_string()));
+        assert!(args.contains(&"hello".to_string()));
+        assert!(!args.contains(&"-c".to_string()));
+        assert!(!args.contains(&"-e".to_string()));
+    }
+
+    #[test]
+    fn test_build_aichat_args_code_exec() {
+        let args = build_aichat_args("test", "[auto]", "s", true, true, "prompt");
+        assert!(args.contains(&"-c".to_string()));
+        assert!(args.contains(&"-e".to_string()));
+        assert!(args.contains(&"--prompt".to_string()));
+        assert!(args.contains(&"prompt".to_string()));
+        assert!(!args.contains(&"-m".to_string()));
+    }
+
+    #[test]
+    fn test_suggest_model_for_prompt_code() {
+        let models = vec!["deepseek-coder".to_string(), "gpt-4o".to_string()];
+        let sug = suggest_model_for_prompt("necesito código en rust", &models);
+        assert_eq!(sug, Some("deepseek-coder".to_string()));
+    }
+
+    #[test]
+    fn test_suggest_model_for_prompt_creative() {
+        let models = vec!["deepseek-coder".to_string(), "gpt-4o".to_string()];
+        let sug = suggest_model_for_prompt("escribe un cuento", &models);
+        assert_eq!(sug, Some("gpt-4o".to_string()));
+    }
+
+    #[test]
+    fn test_suggest_model_for_prompt_none() {
+        let models = vec!["deepseek-coder".to_string()];
+        let sug = suggest_model_for_prompt("hola mundo", &models);
+        assert_eq!(sug, None);
     }
 }

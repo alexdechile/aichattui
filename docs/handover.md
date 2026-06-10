@@ -2,22 +2,56 @@
 
 ## Current State
 
-8 modules, ~2542 lines, 0 errors, 0 warnings. Compiles cleanly with `cargo build`.
+9 modules + 2 new (db, rag) + 5 KBs (docs/), ~4400 lines, 0 errors, 0 warnings. Compiles cleanly.
 
 ### Module Structure
 ```
 src/
-  main.rs     → Event loop, 15+ key/mouse handlers, ~953 lines
-  state.rs    → AppState, enums, PaletteAction, constants, history, ~392 lines
-  ui.rs       → All render functions (9 popups, sidebar, toolbars), ~680 lines
-  chat.rs     → aichat spawning, streaming decoder, model suggestion, code block parser, ~263 lines
+  main.rs     → Event loop, 20+ key/mouse handlers, ~1284 lines
+  state.rs    → AppState, enums, PaletteAction, constants, history, RagState, InterviewQuestion/Option, ~530 lines
+  ui.rs       → All render functions (11 popups, sidebar, toolbars), RAG indicator, ~870 lines
+  chat.rs     → aichat spawning, streaming decoder, model suggestion, code block parser, ~340 lines
+  modes.rs    → Work modes (8), interview questions, intent detection, system prompts + KB refs, ~220 lines
   session.rs  → YAML load/save/list via ~/.config/aichat/sessions/, ~59 lines
-  config.rs   → Provider reader/writer for config.yaml, ~105 lines
+  config.rs   → Provider reader/writer, get_ollama_base, get_embedding_model, ~140 lines
   fs.rs       → File tree browser, read/write, path utilities, ~56 lines
   log.rs      → File logging to /tmp/aichattui.log, panic hook, ~34 lines
+  db.rs       → SQLite persistent storage for RAG chunks (rusqlite), ~150 lines
+  rag.rs      → Chunking, embedding via Ollama, cosine similarity, workspace indexer, ~220 lines
 ```
+### Knowledge Bases (docs/)
+5 KB files auto-ingested as context for Docker, Linux, Android, Opencode modes.
 
 ### Key Features
+
+#### RAG + Knowledge Bases (NEW)
+- **RAG engine**: Embedding-based semantic search via Ollama. Indexes workspace files into SQLite (`~/.config/aichattui/rag.db`). Chunk size 100 lines / 20 overlap. Cosine similarity search, top-5 fragments.
+- **KB auto-ingestion**: 5 knowledge base files in `docs/` (kb-docker, kb-linux, kb-android, kb-opencode, knowledge-base) automatically read and injected as context.
+- **Enriched Prompting**: Concatenates MD Context + RAG Context + Interview Answers + User Query.
+
+#### Interview with Options (NEW)
+- Clarification questions now support **predefined options** (like opencode's `Question` tool).
+- When a question has options (`InterviewQuestion.options`), it renders as a selectable list (↑↓ navigate, Enter select) instead of a text input.
+- Recommended option marked with `★` (star) and highlighted in green.
+- Questions without options fall back to free-text input (e.g. "What's the purpose of this page?").
+- Types: `InterviewQuestion` (text + options), `InterviewOption` (label, description, recommended) in `state.rs`.
+- Helpers `q()` and `opt()` in `modes.rs` for ergonomic construction.
+- All 6 work modes with interviews now use options for most questions (Docker, Android, Linux, Code, Web). Mixed interviews (text + options) are supported.
+
+#### Engineering Tools
+- **Scaffolding**: Code block parser detects paths like ```rust:src/main.rs and creates full directory structures automatically.
+- **Surgical Diff View**: Uses `similar` crate to show line-by-line changes (`+`/`-`) before overwriting existing files.
+- **Live Web Preview**: Integrated Python server (port 8080) for `Web` mode. Tecla `v` opens the browser instantly.
+
+#### Work Modes (F11) — 8 modes
+- **✍️ Text**: Standard chat.
+- **💻 Code**: Expert coding assistant with tool support.
+- **🌐 Web**: Expert web designer with live preview and scaffolding.
+- **🔍 Research**: Investigates via `web_search`.
+- **🎨 Image**: Generates images via DeepInfra FLUX (requires API key).
+- **🐳 Docker**: Docker/container specialist. References kb-docker.md. Multi-stage, compose, security.
+- **📱 Android**: Kotlin + Jetpack Compose specialist. References kb-android.md. MVVM, Hilt, Material 3.
+- **🐧 Linux**: Linux administration specialist. References kb-linux.md. systemd, bash, permissions.
 
 #### Input History (↑/↓)
 - Every sent message is stored in `state.message_history` (max 50, deduped)
@@ -67,7 +101,7 @@ src/
 - Wizard (Ctrl+P > Add Provider): multi-step setup for 6 provider types
 
 #### Command Palette (Ctrl+P)
-- Filterable popup with 12 commands
+- Filterable popup with 14 commands
 - Supports mouse click outside to close
 
 #### Safety
@@ -88,28 +122,31 @@ src/
 | F8 | Model suggestion |
 | F9 | Clear session |
 | F10 | Toggle YOLO mode |
+| F11 | Cycle Work Modes (Text→Code→Web→Research→Image→Docker→Android→Linux) |
+| F12 | Re-index RAG (re-scan + embed workspace) |
 | Ctrl+B | File tree toggle/focus |
 | Ctrl+P | Command palette |
 | ↑ / ↓ | Input history navigation |
 | Ctrl+↑ / Ctrl+↓ | Chat scroll |
 | PgUp / PgDn | Chat scroll (large steps) |
+| **v** | Open Web Preview (if active) |
 | Esc (×2) | Exit |
 
 ### Providers
 
 #### NVIDIA NIM
 - `~/.config/aichat/config.yaml` — `nvapi-...` key
-- Models: `meta/llama-3.1-8b-instruct`, `deepseek-ai/deepseek-v4-flash`, `deepseek-ai/deepseek-v4-pro`, `microsoft/phi-4-mini-instruct`, `meta/llama-3.1-70b-instruct`, `meta/llama-3.3-70b-instruct`, `qwen/qwen3.5-397b-a17b`
+- Models: `meta/llama-3.1-8b-instruct`, `deepseek-ai/deepseek-v4-flash`, `deepseek-ai/deepseek-v4-pro`, `microsoft/phi-4-mini-instruct`, `meta/llama-3.1-70b-instruct`, `meta/llama-3.1-70b-instruct`, `meta/llama-3.3-70b-instruct`, `qwen/qwen3.5-397b-a17b`
 
 #### DeepInfra
 - `~/.config/aichat/config.yaml` — key in `~/Escritorio/.mira/listenv` as `DEEPINFRA_API_KEY`
 - API base: `https://api.deepinfra.com/v1/openai`
-- Coding models: `deepseek-ai/DeepSeek-V4-Flash`, `deepseek-ai/DeepSeek-V3.2`, `Qwen/Qwen2.5-72B-Instruct`, `meta-llama/Llama-3.3-70B-Instruct-Turbo`, `stepfun-ai/Step-3.5-Flash`
-- Cheapest image gen: `black-forest-labs/FLUX-1-schnell` at $0.0005/image (via direct API, not aichat)
+- Image gen: `black-forest-labs/FLUX-1-schnell`
 
 #### Ollama (local)
 - `http://localhost:11434/v1`
-- Models: `llama3.2`, `codegemma:2b`, `qwen3.6`, `nomic-embed-text`
+- Models: `llama3.2`, `codegemma:2b`, `qwen3.6`, `nomic-embed-text`, `qwen3-embedding`
+- RAG embedding: auto-detects models with "embed" in name. Default: `qwen3-embedding`
 
 ### aichat Interaction
 - `aichat --list-models` → model list
@@ -123,7 +160,6 @@ src/
 ```
 
 Desktop entry at `~/.local/share/applications/aichattui.desktop` with `Terminal=true`.
-System menu category: Utility;Development;AI;Chat;ConsoleOnly.
 
 ### Logging
 - Writes to `/tmp/aichattui.log`
@@ -135,3 +171,4 @@ System menu category: Utility;Development;AI;Chat;ConsoleOnly.
 - **UTF-8 crash**: `wrap_lines()` used raw byte slicing causing panic on multi-byte chars (`í`). Fixed with `content.floor_char_boundary(byte_end)`
 - **Session popup highlight**: now uses `selected_popup_index` per item instead of only for the "new session" row
 - **Input history**: ↑/↓ now navigate sent messages instead of scrolling chat; Ctrl+↑/↓ takes over scroll
+- **Surgical Diff**: Pre-save check to prevent accidental overwrites.
