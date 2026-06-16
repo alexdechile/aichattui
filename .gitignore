@@ -1,2 +1,10 @@
 /target
 *.txt
+*.pyc
+__pycache__/
+.env
+.env.*
+*.swp
+*.swo
+*~
+.DS_Store
