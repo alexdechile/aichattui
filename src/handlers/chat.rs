@@ -187,3 +187,84 @@ pub async fn run_shell_command(
         }
     }
 }
+
+pub async fn run_shell_command_with_sudo(
+    command: &str,
+    password: &str,
+    workspace: &str,
+    tx: &mpsc::UnboundedSender<TuiEvent>,
+) {
+    // Extract the actual command after "sudo "
+    let actual_cmd = command.strip_prefix("sudo ").unwrap_or(command);
+    let full_cmd = format!("sudo -S {}", actual_cmd);
+
+    let mut child = match Command::new("bash")
+        .arg("-c")
+        .arg(&full_cmd)
+        .current_dir(workspace)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = tx.send(TuiEvent::ShellDone(Err(e.to_string())));
+            return;
+        }
+    };
+
+    // Write password to stdin and close
+    if let Some(mut stdin) = child.stdin.take() {
+        use tokio::io::AsyncWriteExt;
+        let _ = stdin.write_all(format!("{}\n", password).as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    }
+
+    let pid = child.id().unwrap_or(0);
+    let _ = tx.send(TuiEvent::ShellPid(pid));
+
+    let mut buf = [0u8; 4096];
+
+    if let Some(mut r) = child.stdout.take() {
+        loop {
+            match r.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    let s = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let _ = tx.send(TuiEvent::ShellChunk(s));
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    if let Some(mut r) = child.stderr.take() {
+        loop {
+            match r.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    let s = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let _ = tx.send(TuiEvent::ShellChunk(s));
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    let status = child.wait().await;
+    match status {
+        Ok(s) => {
+            if let Some(code) = s.code() {
+                if code != 0 {
+                    let _ = tx.send(TuiEvent::ShellChunk(format!("\n⎈ Exit: {}", code)));
+                }
+            }
+            let _ = tx.send(TuiEvent::ShellDone(Ok(())));
+        }
+        Err(e) => {
+            let _ = tx.send(TuiEvent::ShellDone(Err(e.to_string())));
+        }
+    }
+}

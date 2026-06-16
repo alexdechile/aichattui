@@ -5,6 +5,13 @@ use ratatui::{
     widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap},
     Frame,
 };
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+use syntect::highlighting::{ThemeSet, Theme};
+use syntect::parsing::{SyntaxSet, SyntaxReference};
+use syntect::easy::HighlightLines;
+use std::sync::OnceLock;
+
+use crate::modes::ALL_MODES;
 use crate::state::{AppAction, AppState, PALETTE_COMMANDS, ToolbarButton, WIZARD_TYPES};
 use similar::ChangeTag;
 
@@ -23,6 +30,223 @@ pub fn shorten_model_name(name: &str) -> String {
     } else {
         name.to_string()
     }
+}
+
+fn syntect_theme() -> &'static Theme {
+    static THEME: OnceLock<Theme> = OnceLock::new();
+    THEME.get_or_init(|| {
+        ThemeSet::load_defaults().themes["base16-ocean.dark"].clone()
+    })
+}
+
+fn syntect_syntaxes() -> &'static SyntaxSet {
+    static SS: OnceLock<SyntaxSet> = OnceLock::new();
+    SS.get_or_init(SyntaxSet::load_defaults_newlines)
+}
+
+pub fn highlight_code(language: &str, code: &str, max_width: usize) -> Vec<Line<'static>> {
+    let ss = syntect_syntaxes();
+    let syntax: Option<&SyntaxReference> = if language.is_empty() {
+        None
+    } else {
+        ss.find_syntax_by_token(language)
+            .or_else(|| ss.find_syntax_by_extension(language))
+            .or_else(|| ss.find_syntax_by_name(language))
+    };
+    let mut lines = Vec::new();
+
+    if let Some(syn) = syntax {
+        let theme = syntect_theme();
+        let mut highlighter = HighlightLines::new(syn, theme);
+        let fg = Style::default().fg(Color::DarkGray);
+        lines.push(Line::from(Span::styled(format!("  ```{}", language), fg)));
+        for line in code.lines() {
+            let ranges = highlighter.highlight_line(line, ss).unwrap_or_default();
+            let mut spans = Vec::new();
+            for (style, text) in ranges {
+                let sc = style.foreground;
+                let mut s = Style::default().fg(Color::Rgb(sc.r, sc.g, sc.b));
+                if style.font_style.contains(syntect::highlighting::FontStyle::BOLD) {
+                    s = s.add_modifier(Modifier::BOLD);
+                }
+                if style.font_style.contains(syntect::highlighting::FontStyle::ITALIC) {
+                    s = s.add_modifier(Modifier::ITALIC);
+                }
+                spans.push(Span::styled(text.to_string(), s));
+            }
+            let mut full = vec![Span::raw("  ")];
+            full.extend(spans);
+            lines.push(Line::from(full));
+        }
+        lines.push(Line::from(Span::styled("  ```", fg)));
+    } else {
+        let fg = Style::default().fg(Color::Cyan);
+        if !language.is_empty() {
+            lines.push(Line::from(Span::styled(format!("  ```{}", language), Style::default().fg(Color::DarkGray))));
+        }
+        for line in code.lines() {
+            let truncated = if line.len() > max_width.saturating_sub(2) {
+                let end = line.floor_char_boundary(max_width.saturating_sub(2));
+                &line[..end]
+            } else {
+                line
+            };
+            lines.push(Line::from(vec![Span::raw("  "), Span::styled(truncated.to_string(), fg)]));
+        }
+        if !language.is_empty() {
+            lines.push(Line::from(Span::styled("  ```", Style::default().fg(Color::DarkGray))));
+        }
+    }
+    lines
+}
+
+fn render_markdown(text: &str, max_width: usize) -> Vec<Line<'static>> {
+    if max_width < 4 {
+        return vec![Line::from(Span::raw(text.to_string()))];
+    }
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut current_spans: Vec<Span<'static>> = Vec::new();
+    let mut current_len: usize = 0;
+    let mut bold = false;
+    let mut italic = false;
+    let mut in_code_block = false;
+    let mut code_block_lang: String = String::new();
+    let mut code_block_content = String::new();
+
+    macro_rules! flush_line {
+        ($spans:expr, $len:expr, $out:expr) => {{
+            if !$spans.is_empty() {
+                $out.push(Line::from(std::mem::take($spans)));
+                *$len = 0;
+            }
+        }};
+    }
+
+    macro_rules! push_span {
+        ($spans:expr, $len:expr, $span:expr, $max:expr, $out:expr) => {{
+            let sp = $span;
+            let span_w = sp.content.len();
+            if *$len + span_w <= $max {
+                $spans.push(sp);
+                *$len += span_w;
+            } else if span_w > $max {
+                flush_line!($spans, $len, $out);
+                let txt = sp.content.to_string();
+                let style = sp.style;
+                let mut remaining = txt.as_str();
+                while !remaining.is_empty() {
+                    let end = std::cmp::min(remaining.len(), $max);
+                    let end = remaining.floor_char_boundary(end);
+                    if end == 0 { break; }
+                    $spans.push(Span::styled(remaining[..end].to_string(), style.clone()));
+                    *$len = end;
+                    remaining = &remaining[end..];
+                    if !remaining.is_empty() {
+                        flush_line!($spans, $len, $out);
+                    }
+                }
+            } else {
+                flush_line!($spans, $len, $out);
+                $spans.push(sp);
+                *$len = span_w;
+            }
+        }};
+    }
+
+    let parser = Parser::new(text);
+    for event in parser {
+        match event {
+            Event::Start(tag) => match tag {
+                Tag::Paragraph => {}
+                Tag::Heading { level, .. } => {
+                    use pulldown_cmark::HeadingLevel;
+                    let color = match level {
+                        HeadingLevel::H1 => Color::Yellow,
+                        HeadingLevel::H2 => Color::Cyan,
+                        HeadingLevel::H3 => Color::Green,
+                        _ => Color::White,
+                    };
+                    let h = match level { HeadingLevel::H1 => 1, HeadingLevel::H2 => 2, HeadingLevel::H3 => 3, _ => 4 };
+                    let prefix = format!("{} ", "#".repeat(h));
+                    push_span!(&mut current_spans, &mut current_len,
+                        Span::styled(prefix, Style::default().fg(color).add_modifier(Modifier::BOLD)),
+                        max_width, &mut lines);
+                }
+                Tag::Emphasis => { italic = true; }
+                Tag::Strong => { bold = true; }
+                Tag::CodeBlock(kind) => {
+                    in_code_block = true;
+                    code_block_lang = match kind {
+                        CodeBlockKind::Fenced(lang) => lang.to_string(),
+                        CodeBlockKind::Indented => String::new(),
+                    };
+                    code_block_content.clear();
+                    flush_line!(&mut current_spans, &mut current_len, &mut lines);
+                }
+                Tag::List(_) => {
+                    flush_line!(&mut current_spans, &mut current_len, &mut lines);
+                }
+                Tag::Item => {
+                    let mut s = Style::default();
+                    if bold { s = s.add_modifier(Modifier::BOLD); }
+                    if italic { s = s.add_modifier(Modifier::ITALIC); }
+                    push_span!(&mut current_spans, &mut current_len,
+                        Span::styled("  • ", s),
+                        max_width, &mut lines);
+                }
+                _ => {}
+            },
+            Event::End(tag) => match tag {
+                TagEnd::Paragraph => {
+                    flush_line!(&mut current_spans, &mut current_len, &mut lines);
+                }
+                TagEnd::Heading(_) => {
+                    flush_line!(&mut current_spans, &mut current_len, &mut lines);
+                }
+                TagEnd::Emphasis => { italic = false; }
+                TagEnd::Strong => { bold = false; }
+                TagEnd::CodeBlock => {
+                    in_code_block = false;
+                    for hl_line in highlight_code(&code_block_lang, &code_block_content, max_width) {
+                        lines.push(hl_line);
+                    }
+                }
+                TagEnd::List(_) => {}
+                TagEnd::Item => {
+                    flush_line!(&mut current_spans, &mut current_len, &mut lines);
+                }
+                _ => {}
+            },
+            Event::Text(txt) => {
+                if in_code_block {
+                    code_block_content.push_str(&txt);
+                } else {
+                    let mut s = Style::default();
+                    if bold { s = s.add_modifier(Modifier::BOLD); }
+                    if italic { s = s.add_modifier(Modifier::ITALIC); }
+                    push_span!(&mut current_spans, &mut current_len,
+                        Span::styled(txt.to_string(), s),
+                        max_width, &mut lines);
+                }
+            }
+            Event::Code(txt) => {
+                push_span!(&mut current_spans, &mut current_len,
+                    Span::styled(txt.to_string(), Style::default().fg(Color::Yellow).bg(Color::Rgb(60, 60, 60))),
+                    max_width, &mut lines);
+            }
+            Event::SoftBreak => {
+                push_span!(&mut current_spans, &mut current_len,
+                    Span::raw(" "),
+                    max_width, &mut lines);
+            }
+            Event::HardBreak => {
+                flush_line!(&mut current_spans, &mut current_len, &mut lines);
+            }
+            _ => {}
+        }
+    }
+    flush_line!(&mut current_spans, &mut current_len, &mut lines);
+    lines
 }
 
 pub fn get_toolbar_buttons(active_model: &str, code_only: bool, exec_mode: bool, yolo_mode: bool) -> Vec<ToolbarButton> {
@@ -126,7 +350,7 @@ pub fn render(frame: &mut Frame, state: &mut AppState) {
         render_file_tree(frame, state, main_split[0]);
         let chunks = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Length(1), Constraint::Min(5), Constraint::Length(3), Constraint::Length(1)])
+            .constraints([Constraint::Length(1), Constraint::Min(5), Constraint::Length(5), Constraint::Length(1)])
             .split(main_split[1]);
         render_top_bar(frame, state, chunks[0]);
         render_chat(frame, state, chunks[1]);
@@ -135,7 +359,7 @@ pub fn render(frame: &mut Frame, state: &mut AppState) {
     } else {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Length(1), Constraint::Min(5), Constraint::Length(3), Constraint::Length(1)])
+            .constraints([Constraint::Length(1), Constraint::Min(5), Constraint::Length(5), Constraint::Length(1)])
             .split(size);
         render_top_bar(frame, state, chunks[0]);
         render_chat(frame, state, chunks[1]);
@@ -157,8 +381,13 @@ pub fn render(frame: &mut Frame, state: &mut AppState) {
     if state.show_help { render_help_popup(frame, state, size); }
     if state.interview.show { render_interview_popup(frame, state, size); }
     if state.diff.show { render_diff_popup(frame, state, size); }
+    if state.sudo.show { render_sudo_popup(frame, state, size); }
+    if state.find.show { render_find_popup(frame, state, size); }
 
-    if state.btw.show {
+    if state.sudo.show {
+        let popup_area = centered_rect(60, 25, size);
+        frame.set_cursor_position((popup_area.x + 3 + state.sudo.cursor as u16, popup_area.y + 3));
+    } else if state.btw.show {
         let popup_area = centered_rect(70, 40, size);
         frame.set_cursor_position((popup_area.x + 3 + state.btw.cursor as u16, popup_area.y + 2));
     } else if state.session.show && state.session.show_new_input {
@@ -220,6 +449,8 @@ fn render_top_bar(frame: &mut Frame, state: &AppState, area: Rect) {
 
 fn render_chat(frame: &mut Frame, state: &mut AppState, area: Rect) {
     let mut chat_lines = Vec::new();
+    let inner_w = area.width.saturating_sub(4) as usize;
+
     for msg in &state.messages {
         let role = if msg.role == "user" {
             Span::styled("● Usuario", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))
@@ -227,8 +458,8 @@ fn render_chat(frame: &mut Frame, state: &mut AppState, area: Rect) {
             Span::styled("● Asistente", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
         };
         chat_lines.push(Line::from(vec![role]));
-        for line in msg.content.lines() {
-            chat_lines.push(Line::from(vec![Span::raw("  "), Span::raw(line)]));
+        for line in render_markdown(&msg.content, inner_w) {
+            chat_lines.push(line);
         }
         chat_lines.push(Line::from(""));
     }
@@ -237,14 +468,28 @@ fn render_chat(frame: &mut Frame, state: &mut AppState, area: Rect) {
             Span::styled("● Asistente", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
             Span::styled(" (generando...)", Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC)),
         ]));
-        for line in state.current_response.lines() {
-            chat_lines.push(Line::from(vec![Span::raw("  "), Span::raw(line)]));
+        for line in render_markdown(&state.current_response, inner_w) {
+            chat_lines.push(line);
         }
         chat_lines.push(Line::from(vec![Span::raw("  "), Span::styled("█", Style::default().fg(Color::Cyan))]));
         chat_lines.push(Line::from(""));
     }
-    let inner_w = area.width.saturating_sub(2);
-    let wrapped = wrap_lines(chat_lines, inner_w);
+    if state.find.show && !state.find.query.is_empty() {
+        let q = state.find.query.to_lowercase();
+        let mut highlighted = Vec::new();
+        for line in chat_lines {
+            let txt = line.to_string();
+            if txt.to_lowercase().contains(&q) {
+                let spans = highlight_text(&txt, &state.find.query);
+                highlighted.push(Line::from(spans));
+            } else {
+                highlighted.push(line);
+            }
+        }
+        chat_lines = highlighted;
+    }
+    let inner_w_u16 = area.width.saturating_sub(2);
+    let wrapped = wrap_lines(chat_lines, inner_w_u16);
     let inner_h = area.height.saturating_sub(2) as usize;
     let max_scroll = wrapped.len().saturating_sub(inner_h);
     if state.scroll_offset > max_scroll { state.scroll_offset = max_scroll; }
@@ -262,20 +507,30 @@ fn render_chat(frame: &mut Frame, state: &mut AppState, area: Rect) {
 }
 
 fn render_input(frame: &mut Frame, state: &mut AppState, area: Rect) {
-    let title = if !state.status_message.is_empty() {
+    let title = if state.editing_message_idx.is_some() {
+        " ✏️ Editando mensaje (Enter reenviar, Esc cancelar) ".to_string()
+    } else if !state.status_message.is_empty() {
         format!(" [{}] ", state.status_message)
     } else if !state.suggestion.display.is_empty() {
         format!(" {} → presiona F2 para cambiar ", state.suggestion.display)
     } else {
-        " Tu Mensaje (Enter enviar, Ctrl+P/F1, F2-F10, Ctrl+B árbol) ".to_string()
+        " Tu Mensaje (Enter enviar, Ctrl+P/F1, Ctrl+E editar, Ctrl+R regenerar) ".to_string()
     };
     let block = Block::default()
         .title(Span::styled(title, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)))
         .borders(Borders::ALL)
         .border_style(Style::default().fg(if !state.status_message.is_empty() { Color::LightGreen } else { Color::Green }));
-    frame.render_widget(Paragraph::new(state.input.as_str()).block(block), area);
+    frame.render_widget(Paragraph::new(state.input.as_str()).block(block).wrap(Wrap { trim: false }), area);
     if !state.is_loading && !state.show_model_popup && !state.session.show && !state.btw.show && !state.palette.show && !state.providers.show && !state.wizard.show && !state.save.show_popup && !state.preview.show && !(state.tree.show && state.tree.focused) {
-        frame.set_cursor_position((area.x + 1 + state.cursor_position as u16, area.y + 1));
+        let inner_width = (area.width.saturating_sub(2)).max(1) as usize;
+        let inner_height = area.height.saturating_sub(2) as usize;
+        let vis_row = state.cursor_position / inner_width;
+        let vis_col = state.cursor_position % inner_width;
+        let clamped_row = vis_row.min(inner_height.saturating_sub(1));
+        frame.set_cursor_position((
+            area.x + 1 + vis_col as u16,
+            area.y + 1 + clamped_row as u16,
+        ));
     }
 }
 
@@ -326,29 +581,60 @@ fn render_model_popup(frame: &mut Frame, state: &AppState, size: Rect) {
 fn render_session_popup(frame: &mut Frame, state: &AppState, size: Rect) {
     let area = centered_rect(50, 50, size);
     frame.render_widget(Clear, area);
+    if state.session.show_mode_select {
+        let area = centered_rect(60, 55, size);
+        frame.render_widget(Clear, area);
+        let mut c = Vec::new();
+        c.push(Line::from(Span::styled(" ¿Qué vas a hacer en esta sesión?", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))));
+        c.push(Line::from(""));
+        for (i, m) in ALL_MODES.iter().enumerate() {
+            let selected = i == state.session.selected_mode;
+            let arrow = if selected { "▶" } else { " " };
+            let (label_style, desc_style) = if selected {
+                (Style::default().fg(m.color()).bg(Color::White).add_modifier(Modifier::BOLD),
+                 Style::default().fg(Color::DarkGray).bg(Color::White))
+            } else {
+                (Style::default().fg(m.color()),
+                 Style::default().fg(Color::DarkGray))
+            };
+            let line = Line::from(vec![
+                Span::styled(format!(" {}  {}  {}", arrow, m.icon(), m.label()), label_style),
+                Span::styled(format!("  — {}", m.short_desc()), desc_style),
+            ]);
+            c.push(line);
+        }
+        c.push(Line::from(""));
+        c.push(Line::from(Span::styled(" [Enter] seleccionar  [Esc] cancelar", Style::default().fg(Color::DarkGray))));
+        let block = Block::default()
+            .title(Span::styled(" Tipo de sesión ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)))
+            .borders(Borders::ALL).border_style(Style::default().fg(Color::Green));
+        frame.render_widget(Paragraph::new(c).block(block), area);
+        return;
+    }
     if state.session.show_new_input {
         let mut c = Vec::new();
         c.push(Line::from(Span::styled(" Nombre de la nueva sesión:", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))));
         c.push(Line::from(""));
-        c.push(Line::from(Span::raw(if state.session.new_name.is_empty() {
+        c.push(Line::from(Span::raw(if state.input.is_empty() {
             " (escribe y Enter) ".to_string()
-        } else { format!(" > {}", state.session.new_name) })));
+        } else { format!(" > {}", state.input) })));
         c.push(Line::from(""));
-        c.push(Line::from(Span::styled(" [Enter] crear  [Esc] cancelar", Style::default().fg(Color::DarkGray))));
+        c.push(Line::from(Span::styled(" [Enter] continuar  [Esc] cancelar", Style::default().fg(Color::DarkGray))));
         let block = Block::default()
             .title(Span::styled(" Nueva Sesión ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)))
             .borders(Borders::ALL).border_style(Style::default().fg(Color::Green));
         frame.render_widget(Paragraph::new(c).block(block), area);
         return;
     }
-    let mut items: Vec<ListItem> = state.session_list.iter().enumerate().map(|(i, s)| {
-        let prefix = if *s == state.active_session { " ▶" } else { "  " };
+    let mut items: Vec<ListItem> = state.session_list.iter().enumerate().map(|(i, (name, mode))| {
+        let mode_icon = mode.as_ref().and_then(|m| crate::modes::WorkMode::from_label(m)).map(|m| m.icon()).unwrap_or(" ");
+        let prefix = if *name == state.active_session { " ▶" } else { "  " };
         let style = if i == state.selected_popup_index {
             Style::default().fg(Color::Black).bg(Color::White)
-        } else if *s == state.active_session {
+        } else if *name == state.active_session {
             Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
         } else { Style::default().fg(Color::White) };
-        ListItem::new(format!("{}{}", prefix, s)).style(style)
+        ListItem::new(format!("{}{} {}", prefix, mode_icon, name)).style(style)
     }).collect();
     let new_style = if state.selected_popup_index == state.session_list.len() {
         Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD)
@@ -639,12 +925,15 @@ fn render_help_popup(frame: &mut Frame, _state: &AppState, size: Rect) {
     macro_rules! d { ($s:expr) => { Span::styled($s, Style::default().fg(Color::White)) }; }
     macro_rules! m { ($s:expr) => { Span::styled($s, Style::default().fg(Color::DarkGray)) }; }
 
-    lines.push(Line::from(vec![h!("  GENERAL"), m!("  (F1 / ? / Ctrl+P)" )]));
-    lines.push(Line::from(vec![k!("  F1 / ?"), d!("  Abrir esta ayuda")]));
+    lines.push(Line::from(vec![h!("  GENERAL"), m!("  (F1 / Ctrl+P)" )]));
+    lines.push(Line::from(vec![k!("  F1"), d!("  Abrir esta ayuda")]));
     lines.push(Line::from(vec![k!("  F11"), d!("  Cambiar modo de trabajo")]));
     lines.push(Line::from(vec![k!("  /mode <name>"), d!("  Cambiar modo desde input")]));
     lines.push(Line::from(vec![k!("  Ctrl+P"), d!("  Command palette (modelo, sesión, provider…)" )]));
     lines.push(Line::from(vec![k!("  Ctrl+B"), d!("  File tree sidebar")]));
+    lines.push(Line::from(vec![k!("  Ctrl+E"), d!("  Editar último mensaje")]));
+    lines.push(Line::from(vec![k!("  Ctrl+R"), d!("  Regenerar última respuesta")]));
+    lines.push(Line::from(vec![k!("  Ctrl+F"), d!("  Buscar en conversación")]));
     lines.push(Line::from(vec![k!("  Esc Esc"), d!("  Salir del TUI")]));
     lines.push(Line::from(Span::raw("")));
 
@@ -907,4 +1196,88 @@ fn render_diff_popup(frame: &mut Frame, state: &AppState, size: Rect) {
         .border_style(Style::default().fg(Color::Yellow));
 
     frame.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: false }), area);
+}
+
+fn render_find_popup(frame: &mut Frame, state: &AppState, size: Rect) {
+    let area = centered_rect(60, 25, size);
+    frame.render_widget(Clear, area);
+    let mut c = Vec::new();
+    c.push(Line::from(Span::styled(" 🔍 Buscar en conversación", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))));
+    c.push(Line::from(""));
+    let display = if !state.find.matches.is_empty() {
+        format!(" > {}  (coincidencia {} de {})", state.find.query, state.find.current_match + 1, state.find.matches.len())
+    } else if !state.find.query.is_empty() {
+        format!(" > {}  (sin resultados)", state.find.query)
+    } else {
+        " > ".to_string()
+    };
+    c.push(Line::from(Span::styled(display, Style::default().fg(Color::White))));
+    c.push(Line::from(""));
+    if !state.find.query.is_empty() && state.find.matches.is_empty() {
+        c.push(Line::from(Span::styled(" No se encontraron coincidencias", Style::default().fg(Color::DarkGray))));
+        c.push(Line::from(""));
+    }
+    c.push(Line::from(Span::styled(" [Enter/↓] siguiente  [↑] anterior  [Esc] cerrar", Style::default().fg(Color::DarkGray))));
+    let block = Block::default()
+        .title(Span::styled(" Find (Ctrl+F) ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Cyan));
+    frame.render_widget(Paragraph::new(c).block(block), area);
+    let inner_x = area.x + 3 + state.find.cursor as u16;
+    frame.set_cursor_position((inner_x, area.y + 2));
+}
+
+fn highlight_text(content: &str, query: &str) -> Vec<Span<'static>> {
+    let q = query.to_lowercase();
+    let lower = content.to_lowercase();
+    let mut spans = Vec::new();
+    let mut start = 0;
+    while let Some(pos) = lower[start..].find(&q) {
+        let abs_pos = start + pos;
+        if abs_pos > start {
+            spans.push(Span::raw(content[start..abs_pos].to_string()));
+        }
+        let end = abs_pos + q.len();
+        spans.push(Span::styled(content[abs_pos..end].to_string(),
+            Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD)));
+        start = end;
+    }
+    if start < content.len() {
+        spans.push(Span::raw(content[start..].to_string()));
+    }
+    if spans.is_empty() {
+        spans.push(Span::raw(content.to_string()));
+    }
+    spans
+}
+
+fn render_sudo_popup(frame: &mut Frame, state: &AppState, size: Rect) {
+    let area = centered_rect(60, 25, size);
+    frame.render_widget(Clear, area);
+    let mut c = Vec::new();
+    c.push(Line::from(Span::styled(
+        " 🔐 Se requiere contraseña sudo",
+        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+    )));
+    c.push(Line::from(""));
+    c.push(Line::from(Span::styled(
+        format!(" Comando: {}", state.sudo.command),
+        Style::default().fg(Color::Cyan),
+    )));
+    c.push(Line::from(""));
+    let masked: String = state.sudo.password.chars().map(|_| '•').collect();
+    c.push(Line::from(vec![
+        Span::styled(" Contraseña: ", Style::default().fg(Color::White)),
+        Span::styled(masked, Style::default().fg(Color::Green)),
+    ]));
+    c.push(Line::from(""));
+    c.push(Line::from(Span::styled(
+        " [Enter] ejecutar  [Esc] cancelar",
+        Style::default().fg(Color::DarkGray),
+    )));
+    let block = Block::default()
+        .title(Span::styled(" Sudo ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Yellow));
+    frame.render_widget(Paragraph::new(c).block(block), area);
 }

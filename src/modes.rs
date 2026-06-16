@@ -77,6 +77,20 @@ impl WorkMode {
         }
     }
 
+    pub fn short_desc(self) -> &'static str {
+        match self {
+            WorkMode::Text => "Chat general, dudas rápidas",
+            WorkMode::Code => "Programar, depurar, refactorizar",
+            WorkMode::Web => "Diseñar y maquetar sitios web",
+            WorkMode::Research => "Investigar temas y buscar info",
+            WorkMode::Image => "Generar imágenes con IA",
+            WorkMode::Docker => "Contenedores, Dockerfiles, Compose",
+            WorkMode::Android => "Apps Android (Kotlin, Jetpack)",
+            WorkMode::Linux => "Administrar servidores Linux",
+            WorkMode::Shell => "Ejecutar comandos de terminal",
+        }
+    }
+
     pub fn color(self) -> Color {
         match self {
             WorkMode::Text => Color::White,
@@ -89,6 +103,10 @@ impl WorkMode {
             WorkMode::Linux => Color::Rgb(200, 140, 30),
             WorkMode::Shell => Color::Rgb(0, 200, 200),
         }
+    }
+
+    pub fn from_label(label: &str) -> Option<WorkMode> {
+        ALL_MODES.iter().copied().find(|m| m.label().eq_ignore_ascii_case(label))
     }
 
     pub fn system_prompt(self) -> &'static str {

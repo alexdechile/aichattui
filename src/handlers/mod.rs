@@ -15,16 +15,19 @@ pub use popups::{
     handle_btw_popup_key,
     handle_browser_key,
     handle_diff_key,
+    handle_find_key,
     handle_image_path_key,
     handle_interview_key,
     handle_mode_popup_key,
     handle_model_popup_key,
     handle_new_session_key,
+    handle_session_mode_key,
     handle_outside_write_key,
     handle_palette_key,
     handle_preview_key,
     handle_save_popup_key,
     handle_session_popup_key,
+    handle_sudo_key,
     handle_tree_key,
     handle_wizard_key,
 };
@@ -51,6 +54,13 @@ pub async fn handle_normal_key(key: crossterm::event::KeyEvent, state: &mut AppS
 
     match key.code {
         KeyCode::Esc => {
+            if state.editing_message_idx.is_some() {
+                state.editing_message_idx = None;
+                state.input.clear();
+                state.cursor_position = 0;
+                state.set_status("Edición cancelada.", 3);
+                return false;
+            }
             if state.confirm_exit {
                 return true;
             }
@@ -58,7 +68,7 @@ pub async fn handle_normal_key(key: crossterm::event::KeyEvent, state: &mut AppS
             state.set_status("Presiona Esc otra vez para salir", 3);
             return false;
         }
-        KeyCode::F(1) | KeyCode::Char('?') => {
+        KeyCode::F(1) => {
             state.show_help = true;
             return false;
         }
@@ -78,7 +88,7 @@ pub async fn handle_normal_key(key: crossterm::event::KeyEvent, state: &mut AppS
         KeyCode::F(6) => { state.execute_mode = !state.execute_mode; state.set_status(&format!("Exec: {}", if state.execute_mode { "ON" } else { "OFF" }), 3); }
         KeyCode::F(7) => {
             state.session_list = session::list_sessions(); state.session.show = true; state.session.show_new_input = false;
-            state.selected_popup_index = state.session_list.iter().position(|s| s == &state.active_session).unwrap_or(0);
+            state.selected_popup_index = state.session_list.iter().position(|s| s.0 == state.active_session).unwrap_or(0);
         }
         KeyCode::F(8) => {
             if state.input.trim().is_empty() { state.set_status("Escribe un prompt primero.", 3); }
@@ -99,7 +109,7 @@ pub async fn handle_normal_key(key: crossterm::event::KeyEvent, state: &mut AppS
             }
         }
         KeyCode::F(9) => {
-            let s = SessionFile { model: Some(state.active_model.clone()), messages: Vec::new() };
+            let s = SessionFile { model: Some(state.active_model.clone()), mode: None, messages: Vec::new() };
             if session::save_session(&state.active_session, &s).is_ok() { state.messages.clear(); state.recalculate_tokens(); state.scroll_offset = 0; state.set_status("Sesión borrada.", 3); }
             else { state.set_status("Error al borrar.", 3); }
         }
@@ -133,6 +143,46 @@ pub async fn handle_normal_key(key: crossterm::event::KeyEvent, state: &mut AppS
                 .or_else(|_| std::process::Command::new("open").arg(&url).spawn());
             state.set_status("Abriendo navegador...", 3);
         }
+        KeyCode::Char('f') if key.modifiers == KeyModifiers::CONTROL => {
+            state.find.show = true;
+            state.find.query.clear();
+            state.find.cursor = 0;
+            state.find.matches.clear();
+            state.find.current_match = 0;
+            state.set_status("🔍 Escribe para buscar en la conversación", 5);
+        }
+        KeyCode::Char('e') if key.modifiers == KeyModifiers::CONTROL => {
+            let last_user = state.messages.iter().rposition(|m| m.role == "user");
+            if let Some(idx) = last_user {
+                let content = state.messages[idx].content.clone();
+                state.input = content;
+                state.cursor_position = state.input.chars().count();
+                state.editing_message_idx = Some(idx);
+                state.set_status("✏️ Editando mensaje... Enter para reenviar, Esc para cancelar", 10);
+            } else {
+                state.set_status("No hay mensaje para editar.", 3);
+            }
+        }
+        KeyCode::Char('r') if key.modifiers == KeyModifiers::CONTROL => {
+            if state.last_query.is_empty() {
+                state.set_status("No hay consulta anterior para regenerar.", 3);
+            } else if state.editing_message_idx.is_some() {
+                state.editing_message_idx = None;
+                state.set_status("Edición cancelada.", 3);
+            } else {
+                let last_user = state.messages.iter().rposition(|m| m.role == "user");
+                if let Some(idx) = last_user {
+                    state.messages.truncate(idx);
+                    state.recalculate_tokens();
+                    let query = state.last_query.clone();
+                    state.set_status("🔄 Regenerando...", 10);
+                    state.gather_md_context();
+                    self::chat::send_enriched_prompt(state, tx, query, Vec::new());
+                } else {
+                    state.set_status("No hay consulta anterior.", 3);
+                }
+            }
+        }
         KeyCode::Char(c) => {
             if c == '\x10' || (c == 'p' && key.modifiers == KeyModifiers::CONTROL) {
                 state.open_palette();
@@ -144,6 +194,13 @@ pub async fn handle_normal_key(key: crossterm::event::KeyEvent, state: &mut AppS
         KeyCode::Enter => {
             let query = state.input.trim().to_string();
             if query.is_empty() { return false; }
+
+            if let Some(edit_idx) = state.editing_message_idx.take() {
+                if edit_idx < state.messages.len() {
+                    state.messages.truncate(edit_idx);
+                    state.recalculate_tokens();
+                }
+            }
 
             if let Some(mode_name) = query.strip_prefix("/mode ") {
                 let mode_name = mode_name.trim().to_lowercase();
@@ -162,8 +219,51 @@ pub async fn handle_normal_key(key: crossterm::event::KeyEvent, state: &mut AppS
             if let Some(cmd) = query.strip_prefix('!') {
                 let cmd = cmd.trim().to_string();
                 if !cmd.is_empty() {
+                    if cmd.starts_with("sudo ") {
+                        state.push_history(query.clone());
+                        state.messages.push(Message { role: "user".to_string(), content: format!("$ {}", cmd) });
+                        state.input.clear();
+                        state.cursor_position = 0;
+                        state.sudo.show = true;
+                        state.sudo.command = cmd;
+                        state.sudo.password.clear();
+                        state.sudo.cursor = 0;
+                        state.set_status("Ingresa tu contraseña sudo", 10);
+                    } else {
+                        state.push_history(query.clone());
+                        state.messages.push(Message { role: "user".to_string(), content: format!("$ {}", cmd) });
+                        state.input.clear();
+                        state.cursor_position = 0;
+                        state.is_loading = true;
+                        state.current_response.clear();
+                        state.suggestion.display.clear();
+                        state.recalculate_tokens();
+                        state.shell.running = true;
+                        let tx_c = tx.clone();
+                        let ws = state.workspace.clone();
+                        tokio::spawn(async move {
+                            self::chat::run_shell_command(&cmd, &ws, &tx_c).await;
+                        });
+                    }
+                }
+                return false;
+            }
+
+            // Shell mode: all input is a command
+            if state.active_mode == WorkMode::Shell {
+                if query.starts_with("sudo ") {
                     state.push_history(query.clone());
-                    state.messages.push(Message { role: "user".to_string(), content: format!("$ {}", cmd) });
+                    state.messages.push(Message { role: "user".to_string(), content: format!("$ {}", query) });
+                    state.input.clear();
+                    state.cursor_position = 0;
+                    state.sudo.show = true;
+                    state.sudo.command = query;
+                    state.sudo.password.clear();
+                    state.sudo.cursor = 0;
+                    state.set_status("Ingresa tu contraseña sudo", 10);
+                } else {
+                    state.push_history(query.clone());
+                    state.messages.push(Message { role: "user".to_string(), content: format!("$ {}", query) });
                     state.input.clear();
                     state.cursor_position = 0;
                     state.is_loading = true;
@@ -174,28 +274,9 @@ pub async fn handle_normal_key(key: crossterm::event::KeyEvent, state: &mut AppS
                     let tx_c = tx.clone();
                     let ws = state.workspace.clone();
                     tokio::spawn(async move {
-                        self::chat::run_shell_command(&cmd, &ws, &tx_c).await;
+                        self::chat::run_shell_command(&query, &ws, &tx_c).await;
                     });
                 }
-                return false;
-            }
-
-            // Shell mode: all input is a command
-            if state.active_mode == WorkMode::Shell {
-                state.push_history(query.clone());
-                state.messages.push(Message { role: "user".to_string(), content: format!("$ {}", query) });
-                state.input.clear();
-                state.cursor_position = 0;
-                state.is_loading = true;
-                state.current_response.clear();
-                state.suggestion.display.clear();
-                state.recalculate_tokens();
-                state.shell.running = true;
-                let tx_c = tx.clone();
-                let ws = state.workspace.clone();
-                tokio::spawn(async move {
-                    self::chat::run_shell_command(&query, &ws, &tx_c).await;
-                });
                 return false;
             }
 
@@ -241,6 +322,7 @@ pub async fn handle_normal_key(key: crossterm::event::KeyEvent, state: &mut AppS
 
             state.gather_md_context();
             state.push_history(query.clone());
+            state.last_query = query.clone();
             self::chat::send_enriched_prompt(state, tx, query, Vec::new());
         }
         KeyCode::Backspace => { state.history_index = None; state.remove_char_left(); }
@@ -289,7 +371,7 @@ pub async fn handle_normal_key(key: crossterm::event::KeyEvent, state: &mut AppS
 }
 
 pub fn switch_to_session(state: &mut AppState, name: &str) {
-    let s = SessionFile { model: Some(state.active_model.clone()), messages: state.messages.clone() };
+    let s = SessionFile { model: Some(state.active_model.clone()), mode: Some(state.active_mode.label().to_string()), messages: state.messages.clone() };
     let _ = session::save_session(&state.active_session, &s);
     state.active_session = name.to_string();
     state.reload_session_from_disk();
@@ -312,7 +394,7 @@ pub fn handle_mouse(mouse: crossterm::event::MouseEvent, state: &mut AppState, t
                         state.selected_popup_index = clicked;
                         let model = state.available_models[clicked].clone();
                         state.active_model = model.clone();
-                        let s = SessionFile { model: Some(state.active_model.clone()), messages: state.messages.clone() };
+                        let s = SessionFile { model: Some(state.active_model.clone()), mode: Some(state.active_mode.label().to_string()), messages: state.messages.clone() };
                         let _ = session::save_session(&state.active_session, &s);
                         state.set_status(&format!("Modelo: {}", ui::shorten_model_name(&state.active_model)), 3);
                         state.show_model_popup = false;

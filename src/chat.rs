@@ -65,6 +65,16 @@ pub fn extract_code_blocks(text: &str) -> Vec<CodeBlock> {
     blocks
 }
 
+fn is_aichat_config_yaml(code: &str) -> bool {
+    let lines: Vec<&str> = code.lines().collect();
+    if lines.len() < 3 {
+        return false;
+    }
+    let has_clients = lines.iter().any(|l| l.trim() == "clients:");
+    let has_name = lines.iter().any(|l| l.trim().starts_with("- name:"));
+    has_clients && has_name
+}
+
 fn suggest_filename(language: &str, code: &str) -> String {
     if let Some(first_line) = code.lines().next() {
         let trimmed = first_line.trim();
@@ -77,6 +87,18 @@ fn suggest_filename(language: &str, code: &str) -> String {
             }
         }
     }
+
+    if matches!(language.to_lowercase().trim(), "yaml" | "yml") && is_aichat_config_yaml(code) {
+        if let Ok(home) = std::env::var("HOME") {
+            return std::path::Path::new(&home)
+                .join(".config")
+                .join("aichat")
+                .join("config.yaml")
+                .to_string_lossy()
+                .to_string();
+        }
+    }
+
     let ext = match language.to_lowercase().trim() {
         "rust" | "rs" => "rs",
         "python" | "py" => "py",

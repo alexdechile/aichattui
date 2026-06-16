@@ -5,6 +5,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use crate::chat;
 use crate::config;
 use crate::fs;
+use crate::modes::ALL_MODES;
 use crate::state::{AppState, Message, TuiEvent, PaletteAction, PALETTE_COMMANDS, WIZARD_TYPES};
 use crate::ui;
 
@@ -17,6 +18,7 @@ pub fn handle_interview_key(key: crossterm::event::KeyEvent, state: &mut AppStat
     match key.code {
         KeyCode::Esc => {
             let query = state.interview.original_query.clone();
+            state.last_query = query.clone();
             send_enriched_prompt(state, tx, query, Vec::new());
             state.interview.reset();
         }
@@ -41,6 +43,7 @@ pub fn handle_interview_key(key: crossterm::event::KeyEvent, state: &mut AppStat
             if state.interview.step >= state.interview.questions.len() {
                 let query = state.interview.original_query.clone();
                 let answers = state.interview.answers.clone();
+                state.last_query = query.clone();
                 send_enriched_prompt(state, tx, query, answers);
                 state.interview.reset();
             }
@@ -56,6 +59,7 @@ pub fn handle_interview_key(key: crossterm::event::KeyEvent, state: &mut AppStat
             if state.interview.step >= state.interview.questions.len() {
                 let query = state.interview.original_query.clone();
                 let answers = state.interview.answers.clone();
+                state.last_query = query.clone();
                 send_enriched_prompt(state, tx, query, answers);
                 state.interview.reset();
             }
@@ -81,7 +85,7 @@ pub fn handle_model_popup_key(key: crossterm::event::KeyEvent, state: &mut AppSt
         KeyCode::Enter => {
             let model = state.available_models[state.selected_popup_index].clone();
             state.active_model = model.clone();
-            let s = crate::state::SessionFile { model: Some(state.active_model.clone()), messages: state.messages.clone() };
+            let s = crate::state::SessionFile { model: Some(state.active_model.clone()), mode: Some(state.active_mode.label().to_string()), messages: state.messages.clone() };
             let _ = crate::session::save_session(&state.active_session, &s);
             state.set_status(&format!("Modelo: {}", ui::shorten_model_name(&state.active_model)), 3);
             state.show_model_popup = false;
@@ -117,7 +121,7 @@ pub fn handle_session_popup_key(key: crossterm::event::KeyEvent, state: &mut App
                 state.input.clear(); state.cursor_position = 0;
                 state.set_status(&format!("Sesión: {}", state.active_session), 3);
             } else {
-                let name = state.session_list[state.selected_popup_index].clone();
+                let name = state.session_list[state.selected_popup_index].0.clone();
                 super::switch_to_session(state, &name);
                 state.session.show = false;
                 state.set_status(&format!("Sesión: {}", name), 3);
@@ -138,11 +142,46 @@ pub fn handle_new_session_key(key: crossterm::event::KeyEvent, state: &mut AppSt
             state.active_session = name.trim().to_lowercase().replace(' ', "_");
             state.reload_session_from_disk(); state.scroll_offset = 0;
             state.input.clear(); state.cursor_position = 0;
-            state.set_status(&format!("Sesión: {}", state.active_session), 3);
-            state.session.show = false;
+            state.session.show_new_input = false;
+            state.session.show_mode_select = true;
+            state.session.selected_mode = ALL_MODES.iter().position(|m| *m == state.active_mode).unwrap_or(0);
         }
         KeyCode::Backspace => state.remove_char_left(),
         KeyCode::Char(c) => state.insert_char(c),
+        _ => {}
+    }
+}
+
+pub fn handle_session_mode_key(key: crossterm::event::KeyEvent, state: &mut AppState) {
+    match key.code {
+        KeyCode::Esc => { state.session.show_mode_select = false; state.session.show = false; }
+        KeyCode::Up => {
+            if state.session.selected_mode > 0 {
+                state.session.selected_mode -= 1;
+            } else {
+                state.session.selected_mode = ALL_MODES.len() - 1;
+            }
+        }
+        KeyCode::Down => {
+            if state.session.selected_mode < ALL_MODES.len() - 1 {
+                state.session.selected_mode += 1;
+            } else {
+                state.session.selected_mode = 0;
+            }
+        }
+        KeyCode::Enter => {
+            let mode = ALL_MODES[state.session.selected_mode];
+            state.switch_mode(mode);
+            let s = crate::state::SessionFile {
+                model: Some(state.active_model.clone()),
+                mode: Some(mode.label().to_string()),
+                messages: state.messages.clone(),
+            };
+            let _ = crate::session::save_session(&state.active_session, &s);
+            state.set_status(&format!("Sesión: {}  Modo: {}", state.active_session, mode.label()), 3);
+            state.session.show_mode_select = false;
+            state.session.show = false;
+        }
         _ => {}
     }
 }
@@ -156,6 +195,7 @@ pub fn handle_mode_popup_key(key: crossterm::event::KeyEvent, state: &mut AppSta
                 state.switch_mode(suggested);
                 let query = state.input.trim().to_string();
                 if query.is_empty() { return; }
+                state.last_query = query.clone();
                 state.gather_md_context();
                 send_enriched_prompt(state, tx, query, Vec::new());
             }
@@ -262,7 +302,7 @@ fn execute_palette_action(state: &mut AppState, tx: &mpsc::UnboundedSender<TuiEv
             state.session_list = crate::session::list_sessions();
             state.session.show = true;
             state.session.show_new_input = false;
-            state.selected_popup_index = state.session_list.iter().position(|s| s == &state.active_session).unwrap_or(0);
+            state.selected_popup_index = state.session_list.iter().position(|s| s.0 == state.active_session).unwrap_or(0);
         }
         PaletteAction::AddProvider => {
             state.wizard.show = true;
@@ -290,7 +330,7 @@ fn execute_palette_action(state: &mut AppState, tx: &mpsc::UnboundedSender<TuiEv
             } else { state.set_status("No hay mensajes.", 3); }
         }
         PaletteAction::ClearSession => {
-            let s = crate::state::SessionFile { model: Some(state.active_model.clone()), messages: Vec::new() };
+            let s = crate::state::SessionFile { model: Some(state.active_model.clone()), mode: None, messages: Vec::new() };
             if crate::session::save_session(&state.active_session, &s).is_ok() {
                 state.messages.clear(); state.recalculate_tokens(); state.scroll_offset = 0;
                 state.set_status("Sesión borrada.", 3);
@@ -468,7 +508,7 @@ pub fn handle_browser_key(key: crossterm::event::KeyEvent, state: &mut AppState)
     }
 }
 
-pub fn handle_save_popup_key(key: crossterm::event::KeyEvent, state: &mut AppState, _tx: &mpsc::UnboundedSender<TuiEvent>) {
+pub fn handle_save_popup_key(key: crossterm::event::KeyEvent, state: &mut AppState, tx: &mpsc::UnboundedSender<TuiEvent>) {
     match key.code {
         KeyCode::Esc => { state.save.show_popup = false; }
         KeyCode::Up => {
@@ -484,7 +524,17 @@ pub fn handle_save_popup_key(key: crossterm::event::KeyEvent, state: &mut AppSta
                 let content = block.code.clone();
                 let full = if path.starts_with('/') { path } else { format!("{}/{}", state.workspace, path) };
                 match fs::write_file(&full, &content) {
-                    Ok(_) => state.set_status(&format!("✓ Guardado: {}", full), 3),
+                    Ok(_) => {
+                        state.set_status(&format!("✓ Guardado: {}", full), 3);
+                        let config_path = config::get_config_path().to_string_lossy().to_string();
+                        if full == config_path || full.ends_with("/config.yaml") {
+                            let tx_c = tx.clone();
+                            tokio::spawn(async move {
+                                let models = crate::chat::fetch_models().await;
+                                let _ = tx_c.send(TuiEvent::ModelsUpdated(models));
+                            });
+                        }
+                    }
                     Err(e) => state.set_status(&format!("Error: {}", e), 5),
                 }
             }
@@ -572,6 +622,153 @@ pub fn handle_preview_key(key: crossterm::event::KeyEvent, state: &mut AppState,
 pub fn handle_diff_key(key: crossterm::event::KeyEvent, state: &mut AppState) {
     match key.code {
         KeyCode::Esc => { state.diff.show = false; state.diff.path.clear(); state.diff.new_content.clear(); state.diff.changes.clear(); }
+        _ => {}
+    }
+}
+
+fn update_find_matches(state: &mut AppState) {
+    state.find.matches.clear();
+    let q = state.find.query.to_lowercase();
+    if q.is_empty() { return; }
+    for (msg_i, msg) in state.messages.iter().enumerate() {
+        let lower = msg.content.to_lowercase();
+        let mut start = 0;
+        while let Some(pos) = lower[start..].find(&q) {
+            let abs_pos = start + pos;
+            let end = abs_pos + q.len();
+            state.find.matches.push((msg_i, abs_pos, end));
+            start = end;
+        }
+    }
+    state.find.current_match = 0;
+}
+
+pub fn handle_find_key(key: crossterm::event::KeyEvent, state: &mut AppState) {
+    match key.code {
+        KeyCode::Esc => {
+            state.find.show = false;
+            state.find.query.clear();
+            state.find.matches.clear();
+        }
+        KeyCode::Enter | KeyCode::Down => {
+            if !state.find.matches.is_empty() {
+                state.find.current_match = (state.find.current_match + 1) % state.find.matches.len();
+                let (msg_idx, _, _) = state.find.matches[state.find.current_match];
+                let mut line_count = 0;
+                for i in 0..msg_idx {
+                    line_count += state.messages[i].content.lines().count() + 2;
+                }
+                state.scroll_offset = line_count.saturating_sub(5);
+            }
+        }
+        KeyCode::Up => {
+            if !state.find.matches.is_empty() {
+                if state.find.current_match == 0 {
+                    state.find.current_match = state.find.matches.len() - 1;
+                } else {
+                    state.find.current_match -= 1;
+                }
+                let (msg_idx, _, _) = state.find.matches[state.find.current_match];
+                let mut line_count = 0;
+                for i in 0..msg_idx {
+                    line_count += state.messages[i].content.lines().count() + 2;
+                }
+                state.scroll_offset = line_count.saturating_sub(5);
+            }
+        }
+        KeyCode::Backspace => {
+            if state.find.cursor > 0 {
+                let mut cs: Vec<char> = state.find.query.chars().collect();
+                cs.remove(state.find.cursor - 1);
+                state.find.query = cs.into_iter().collect();
+                state.find.cursor -= 1;
+                update_find_matches(state);
+            }
+        }
+        KeyCode::Delete => {
+            let mut cs: Vec<char> = state.find.query.chars().collect();
+            if state.find.cursor < cs.len() {
+                cs.remove(state.find.cursor);
+                state.find.query = cs.into_iter().collect();
+                update_find_matches(state);
+            }
+        }
+        KeyCode::Left => {
+            if state.find.cursor > 0 { state.find.cursor -= 1; }
+        }
+        KeyCode::Right => {
+            if state.find.cursor < state.find.query.chars().count() { state.find.cursor += 1; }
+        }
+        KeyCode::Home => state.find.cursor = 0,
+        KeyCode::End => state.find.cursor = state.find.query.chars().count(),
+        KeyCode::Char(c) => {
+            let mut cs: Vec<char> = state.find.query.chars().collect();
+            if state.find.cursor <= cs.len() {
+                cs.insert(state.find.cursor, c);
+                state.find.query = cs.into_iter().collect();
+                state.find.cursor += 1;
+                update_find_matches(state);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn handle_sudo_key(key: crossterm::event::KeyEvent, state: &mut AppState, tx: &mpsc::UnboundedSender<TuiEvent>) {
+    match key.code {
+        KeyCode::Esc => {
+            state.sudo.show = false;
+            state.sudo.password.clear();
+            state.sudo.cursor = 0;
+        }
+        KeyCode::Enter => {
+            let cmd = state.sudo.command.clone();
+            let pwd = state.sudo.password.clone();
+            state.sudo.show = false;
+            state.sudo.password.clear();
+            state.sudo.cursor = 0;
+
+            state.is_loading = true;
+            state.current_response.clear();
+            state.suggestion.display.clear();
+            state.shell.running = true;
+            let tx_c = tx.clone();
+            let ws = state.workspace.clone();
+            tokio::spawn(async move {
+                super::chat::run_shell_command_with_sudo(&cmd, &pwd, &ws, &tx_c).await;
+            });
+        }
+        KeyCode::Backspace => {
+            if state.sudo.cursor > 0 {
+                let mut chars: Vec<char> = state.sudo.password.chars().collect();
+                chars.remove(state.sudo.cursor - 1);
+                state.sudo.password = chars.into_iter().collect();
+                state.sudo.cursor -= 1;
+            }
+        }
+        KeyCode::Delete => {
+            let mut chars: Vec<char> = state.sudo.password.chars().collect();
+            if state.sudo.cursor < chars.len() {
+                chars.remove(state.sudo.cursor);
+                state.sudo.password = chars.into_iter().collect();
+            }
+        }
+        KeyCode::Left => {
+            if state.sudo.cursor > 0 { state.sudo.cursor -= 1; }
+        }
+        KeyCode::Right => {
+            if state.sudo.cursor < state.sudo.password.chars().count() { state.sudo.cursor += 1; }
+        }
+        KeyCode::Home => state.sudo.cursor = 0,
+        KeyCode::End => state.sudo.cursor = state.sudo.password.chars().count(),
+        KeyCode::Char(c) => {
+            let mut chars: Vec<char> = state.sudo.password.chars().collect();
+            if state.sudo.cursor <= chars.len() {
+                chars.insert(state.sudo.cursor, c);
+                state.sudo.password = chars.into_iter().collect();
+                state.sudo.cursor += 1;
+            }
+        }
         _ => {}
     }
 }

@@ -1,6 +1,22 @@
 # Resumen del Proyecto — AIchat TUI
 
+## Viernes 12 de Junio de 2026
+
+### Input Multi-línea con Wrap
+- **Input expandido**: El área de entrada aumentó de 3 a 5 líneas de altura (`Constraint::Length(3)` → `Length(5)`), dando 3 líneas visibles de texto en vez de 1.
+- **Wrap automático**: `Paragraph` del input ahora usa `.wrap(Wrap { trim: false })` — texto largo se envuelve a la siguiente línea en vez de desbordarse invisiblemente.
+- **Cursor adaptativo**: La posición del cursor se calcula como `(cursor_position / inner_width, cursor_position % inner_width)` para seguir correctamente el texto envuelto.
+- **Archivos**: `src/ui.rs` — layout constraints, Wrap en `render_input`, cálculo de cursor visual.
+
 ## Miércoles 10 de Junio de 2026
+
+### Sudo Password Popup
+- **`!sudo <comando>`**: Cuando un comando shell empieza con `sudo` (vía `!` o modo Shell), en vez de ejecutarlo directo, abre un popup pidiendo la contraseña.
+- **Input enmascarado**: Los caracteres se muestran como `••••` para seguridad visual.
+- **Ejecución con `sudo -S`**: La contraseña se pipea por stdin a `sudo -S`, que es el método estándar para sudo headless.
+- **Cancelación**: Esc cierra el popup sin ejecutar, limpia la contraseña de memoria.
+- **Estados**: `SudoState` en `state.rs` con `show`, `command`, `password`, `cursor`. Render en `render_sudo_popup()`. Handler dedicado `handle_sudo_key()` en popups.
+- **Navegación completa**: ← → Home End para moverse en el campo, Backspace/Delete para borrar.
 
 ### Shell Command Execution Inline
 

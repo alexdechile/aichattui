@@ -123,10 +123,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         handlers::handle_interview_key(key, &mut state, &tx);
                     } else if state.diff.show {
                         handlers::handle_diff_key(key, &mut state);
+                    } else if state.session.show && state.session.show_mode_select {
+                        handlers::handle_session_mode_key(key, &mut state);
                     } else if state.session.show && state.session.show_new_input {
                         handlers::handle_new_session_key(key, &mut state);
                     } else if state.session.show {
                         handlers::handle_session_popup_key(key, &mut state);
+                    } else if state.sudo.show {
+                        handlers::handle_sudo_key(key, &mut state, &tx);
+                    } else if state.find.show {
+                        handlers::handle_find_key(key, &mut state);
                     } else if state.btw.show {
                         handlers::handle_btw_popup_key(key, &mut state, &tx);
                     } else if state.tree.show && state.tree.focused {
@@ -181,7 +187,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Ok(()) => {
                             let response = std::mem::take(&mut state.btw.response);
                             state.messages.push(Message { role: "assistant".to_string(), content: format!("↳ [BTW] {}", response) });
-                            let s = SessionFile { model: Some(state.active_model.clone()), messages: state.messages.clone() };
+                            let s = SessionFile { model: Some(state.active_model.clone()), mode: Some(state.active_mode.label().to_string()), messages: state.messages.clone() };
                             let _ = session::save_session(&state.active_session, &s);
                             state.recalculate_tokens();
                             state.set_status("BTW recibido y guardado.", 3);
@@ -195,6 +201,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Ok(summary) => {
                             let session = SessionFile {
                                 model: Some(state.active_model.clone()),
+                                mode: None,
                                 messages: vec![Message { role: "assistant".to_string(), content: format!("Resumen:\n{}", summary) }],
                             };
                             if session::save_session(&state.active_session, &session).is_ok() {
@@ -246,7 +253,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Ok(()) => {
                             let response = std::mem::take(&mut state.current_response);
                             state.messages.push(Message { role: "assistant".to_string(), content: response });
-                            let s = SessionFile { model: Some(state.active_model.clone()), messages: state.messages.clone() };
+                            let s = SessionFile { model: Some(state.active_model.clone()), mode: Some(state.active_mode.label().to_string()), messages: state.messages.clone() };
                             let _ = session::save_session(&state.active_session, &s);
                             state.recalculate_tokens();
                             state.set_status("⎈ Comando completado.", 3);

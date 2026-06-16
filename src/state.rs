@@ -14,6 +14,7 @@ pub struct Message {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SessionFile {
     pub model: Option<String>,
+    pub mode: Option<String>,
     pub messages: Vec<Message>,
 }
 
@@ -213,6 +214,8 @@ pub struct SessionPopupState {
     pub show: bool,
     pub show_new_input: bool,
     pub new_name: String,
+    pub show_mode_select: bool,
+    pub selected_mode: usize,
 }
 
 pub struct FileTreeState {
@@ -290,9 +293,24 @@ pub struct RagState {
     pub status: String,
 }
 
+pub struct SudoState {
+    pub show: bool,
+    pub command: String,
+    pub password: String,
+    pub cursor: usize,
+}
+
 pub struct ShellState {
     pub running: bool,
     pub pid: Option<u32>,
+}
+
+pub struct FindState {
+    pub show: bool,
+    pub query: String,
+    pub cursor: usize,
+    pub matches: Vec<(usize, usize, usize)>,
+    pub current_match: usize,
 }
 
 // ── AppState ──
@@ -330,10 +348,13 @@ pub struct AppState {
     pub preview_server_pid: Option<u32>,
     pub preview_url: String,
     pub active_session: String,
-    pub session_list: Vec<String>,
+    pub session_list: Vec<(String, Option<String>)>,
+    pub editing_message_idx: Option<usize>,
+    pub last_query: String,
 
     pub rag: RagState,
     pub shell: ShellState,
+    pub sudo: SudoState,
 
     // Grouped sub-states
     pub interview: InterviewState,
@@ -347,10 +368,11 @@ pub struct AppState {
     pub palette: PaletteState,
     pub providers: BrowserState,
     pub suggestion: SuggestionState,
+    pub find: FindState,
 }
 
 impl AppState {
-    pub fn new(workspace: String, active_model: String, models: Vec<String>, active_session: String, sessions: Vec<String>) -> Self {
+    pub fn new(workspace: String, active_model: String, models: Vec<String>, active_session: String, sessions: Vec<(String, Option<String>)>) -> Self {
         let mut state = Self {
             workspace,
             active_model,
@@ -385,6 +407,8 @@ impl AppState {
             preview_url: String::new(),
             active_session,
             session_list: sessions,
+            editing_message_idx: None,
+            last_query: String::new(),
 
             interview: InterviewState {
                 show: false,
@@ -423,6 +447,8 @@ impl AppState {
                 show: false,
                 show_new_input: false,
                 new_name: String::new(),
+                show_mode_select: false,
+                selected_mode: 0,
             },
             tree: FileTreeState {
                 show: false,
@@ -464,9 +490,22 @@ impl AppState {
                 running: false,
                 pid: None,
             },
+            sudo: SudoState {
+                show: false,
+                command: String::new(),
+                password: String::new(),
+                cursor: 0,
+            },
             suggestion: SuggestionState {
                 display: String::new(),
                 model: String::new(),
+            },
+            find: FindState {
+                show: false,
+                query: String::new(),
+                cursor: 0,
+                matches: Vec::new(),
+                current_match: 0,
             },
         };
         state.reload_session_from_disk();
@@ -479,6 +518,11 @@ impl AppState {
         if let Some(ref m) = session.model {
             if m != "[auto]" {
                 self.active_model = m.clone();
+            }
+        }
+        if let Some(ref m) = session.mode {
+            if let Some(mode) = crate::modes::WorkMode::from_label(m) {
+                self.active_mode = mode;
             }
         }
         self.messages = session.messages;
@@ -612,7 +656,7 @@ mod tests {
             "gpt-4o".to_string(),
             vec!["gpt-4o".to_string(), "claude".to_string()],
             "default".to_string(),
-            vec!["default".to_string(), "work".to_string()],
+            vec![("default".to_string(), None), ("work".to_string(), None)],
         )
     }
 

@@ -1,6 +1,6 @@
 use crate::state::ProviderEntry;
 
-fn get_config_path() -> std::path::PathBuf {
+pub fn get_config_path() -> std::path::PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/home/alexdechile".to_string());
     std::path::PathBuf::from(home).join(".config").join("aichat").join("config.yaml")
 }
@@ -131,6 +131,39 @@ pub fn get_embedding_model() -> Option<String> {
         }
     }
     None
+}
+
+#[allow(dead_code)]
+pub fn update_provider_models(name: &str, new_models: &[String]) -> Result<usize, String> {
+    let path = get_config_path();
+    let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut value: serde_yaml::Value = serde_yaml::from_str(&content).map_err(|e| e.to_string())?;
+
+    if let Some(clients) = value.get_mut("clients").and_then(|c| c.as_sequence_mut()) {
+        for client in clients {
+            if client.get("name").and_then(|n| n.as_str()) == Some(name) {
+                let models: Vec<serde_yaml::Value> = new_models.iter()
+                    .map(|m| {
+                        let mut map = serde_yaml::Mapping::new();
+                        map.insert(
+                            serde_yaml::Value::String("name".to_string()),
+                            serde_yaml::Value::String(m.clone()),
+                        );
+                        serde_yaml::Value::Mapping(map)
+                    })
+                    .collect();
+                client.as_mapping_mut().ok_or_else(|| "No es un mapping".to_string())?.insert(
+                    serde_yaml::Value::String("models".to_string()),
+                    serde_yaml::Value::Sequence(models),
+                );
+
+                let out = serde_yaml::to_string(&value).map_err(|e| e.to_string())?;
+                std::fs::write(&path, out).map_err(|e| e.to_string())?;
+                return Ok(new_models.len());
+            }
+        }
+    }
+    Err(format!("Provider '{}' no encontrado en config.yaml", name))
 }
 
 pub fn get_deepinfra_api_key() -> Option<String> {

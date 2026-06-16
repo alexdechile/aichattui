@@ -23,6 +23,7 @@ pub fn load_session(session_name: &str) -> SessionFile {
     }
     SessionFile {
         model: None,
+        mode: None,
         messages: Vec::new(),
     }
 }
@@ -39,7 +40,7 @@ pub fn save_session(session_name: &str, session: &SessionFile) -> Result<(), Str
     Ok(())
 }
 
-pub fn list_sessions() -> Vec<String> {
+pub fn list_sessions() -> Vec<(String, Option<String>)> {
     let dir = get_sessions_dir();
     let mut sessions = Vec::new();
     if dir.exists() {
@@ -48,12 +49,14 @@ pub fn list_sessions() -> Vec<String> {
                 let path = entry.path();
                 if path.extension().map_or(false, |e| e == "yaml") {
                     if let Some(stem) = path.file_stem() {
-                        sessions.push(stem.to_string_lossy().to_string());
+                        let name = stem.to_string_lossy().to_string();
+                        let mode = load_session(&name).mode;
+                        sessions.push((name, mode));
                     }
                 }
             }
         }
     }
-    sessions.sort();
+    sessions.sort_by(|a, b| a.0.cmp(&b.0));
     sessions
 }
