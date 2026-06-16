@@ -106,6 +106,29 @@ use crate::modes::WorkMode;
 - Si necesitas escribir YAML directamente, usar `serde_yaml` y escribir a `~/.config/aichat/config.yaml` con `std::fs::write`
 - La función `suggest_filename()` en `chat.rs` detecta automáticamente bloques YAML con estructura de aichat (`clients:`, `- name:`) y redirige al path correcto
 
+## Hugging Face Inference Providers
+- HF tiene un gateway unificado OpenAI-compatible en `https://router.huggingface.co/v1`
+- Se configura como `type: openai-compatible` en aichat config.yaml
+- **Inference Providers**: Acceso a 200+ modelos de 19 providers (Groq, Together, DeepInfra, Fireworks, etc.)
+  - Free tier: $0.10/mes en créditos (suficiente para modelos chicos <8B)
+  - PRO ($9/mes): $2/mes en créditos
+- **Serverless Inference API** (`api-inference.huggingface.co/models/{id}`):
+  - Gratis para modelos <10B (~300 req/hora)
+  - NO es OpenAI-compatible — no funciona directo con aichat
+- La API key de HF está en `~/Escritorio/.mira/listenv` (línea 64)
+- Modelos recomendados para free tier: `meta-llama/Llama-3.1-8B-Instruct`, `microsoft/Phi-3.5-mini-instruct`, `Qwen/Qwen2.5-7B-Instruct`
+- Ver `src/state.rs::WIZARD_TYPES` — "Hugging Face" es un preset en el wizard
+
+## Model Emoji System
+- `src/ui.rs::model_emoji()` asigna un emoji según la especialidad del modelo:
+  - **🧠** Razonamiento: `R1`, `QwQ`, `Think`, `Reason`
+  - **🛠️** Código: `Coder`, `Code`
+  - **👁️** Visión: `VL`, `Vision`
+  - **🚀** Grandes: `Pro`, `70B+`, `Turbo`
+  - **⚡** Ligeros/rápidos: `Flash`, `Mini`, `3/7/8B`
+  - **🤖** General/default
+- Se muestra en: popup de modelos, toolbar (`[F2 Model:⚡ nombre]`) y header (`MODEL: ⚡ nombre`)
+
 ## Common Issues
 - **Compilation errors**: Run `cargo check` first for fast feedback
 - **aichat not found**: Ensure aichat is installed and in PATH

@@ -1,5 +1,15 @@
 # Resumen del Proyecto — AIchat TUI
 
+## Lunes 16 de Junio de 2026
+
+### Hugging Face Inference Providers + Model Emojis
+
+- **Nuevo preset en WIZARD_TYPES**: "Hugging Face" agregado al wizard de Add Provider con API base `https://router.huggingface.co/v1` y 3 modelos preconfigurados para free tier.
+- **Provider configurado**: `huggingface` agregado a `~/.config/aichat/config.yaml` con API key de `~/.mira/listenv`. Modelos: `meta-llama/Llama-3.1-8B-Instruct`, `microsoft/Phi-3.5-mini-instruct`, `Qwen/Qwen2.5-7B-Instruct`.
+- **Model Emoji System**: Nueva función `model_emoji()` en `src/ui.rs:18` que asigna emoji según especialidad: 🧠 razonamiento, 🛠️ código, 👁️ visión, 🚀 grande, ⚡ rápido/chico, 🤖 default.
+- **UI actualizada**: Emojis visibles en el popup de modelos, toolbar (`[F2 Model:⚡ nombre]`) y header (`MODEL: ⚡ nombre`).
+- **Documentación**: AGENTS.md actualizado con secciones de HF Inference Providers y Model Emoji System.
+
 ## Viernes 12 de Junio de 2026
 
 ### Input Multi-línea con Wrap

@@ -115,8 +115,8 @@ AppState {
 
 | Module | Lines | Responsibility |
 |---|---|---|
-| `state.rs` | 853 | All state structs, enums, `TuiEvent` enum |
-| `ui.rs` | 985 | All rendering: chat area, input bar, toolbars, popups |
+| `state.rs` | 874 | All state structs, enums, `TuiEvent` enum |
+| `ui.rs` | 1305 | All rendering: chat area, input bar, toolbars, popups |
 | `main.rs` | 276 | App lifecycle: startup, event loop, shutdown |
 | `chat.rs` | 462 | aichat backend, code block extraction, image gen |
 | `handlers/mod.rs` | 377 | Keyboard dispatch, mouse, paste, resize |

@@ -120,6 +120,7 @@ pub static WIZARD_TYPES: &[(&str, &str, &str, &str)] = &[
     ("google", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/", "gemini-2.0-flash,gemini-2.5-flash-preview-04-17"),
     ("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openrouter/auto"),
     ("openai-compatible", "OpenAI-compatible", "https://", "<model-name>"),
+    ("openai-compatible", "Hugging Face", "https://router.huggingface.co/v1", "meta-llama/Llama-3.1-8B-Instruct,microsoft/Phi-3.5-mini-instruct,Qwen/Qwen2.5-7B-Instruct"),
     ("ollama", "Ollama", "http://localhost:11434/v1", "llama3.2"),
 ];
 

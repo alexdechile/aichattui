@@ -15,6 +15,28 @@ use crate::modes::ALL_MODES;
 use crate::state::{AppAction, AppState, PALETTE_COMMANDS, ToolbarButton, WIZARD_TYPES};
 use similar::ChangeTag;
 
+pub fn model_emoji(name: &str) -> &'static str {
+    if name == "[auto]" {
+        return "🤖";
+    }
+    let lower = name.to_lowercase();
+    if lower.contains("r1") || lower.contains("qwq") || lower.contains("think") || lower.contains("reason") {
+        "🧠"
+    } else if lower.contains("coder") || lower.contains("code") {
+        "🛠️"
+    } else if lower.contains("vl") || lower.contains("vision") {
+        "👁️"
+    } else if lower.contains("pro") || lower.contains("70b") || lower.contains("235b") || lower.contains("397b") || lower.contains("turbo") {
+        "🚀"
+    } else if lower.contains("flash") || lower.contains("mini") || lower.contains("tiny") || lower.contains("small")
+        || lower.contains("3b") || lower.contains("7b") || lower.contains("8b")
+    {
+        "⚡"
+    } else {
+        "🤖"
+    }
+}
+
 pub fn shorten_model_name(name: &str) -> String {
     if name == "[auto]" {
         return "[auto]".to_string();
@@ -254,7 +276,7 @@ pub fn get_toolbar_buttons(active_model: &str, code_only: bool, exec_mode: bool,
     let mut current_x = 0;
 
     let labels = vec![
-        (AppAction::SelectModel, format!("[F2 Model:{}]", shorten_model_name(active_model))),
+        (AppAction::SelectModel, format!("[F2 Model:{} {}]", model_emoji(active_model), shorten_model_name(active_model))),
         (AppAction::Compress, "[F3 Compress]".to_string()),
         (AppAction::Btw, "[F4 Btw]".to_string()),
         (AppAction::CodeMode, format!("[F5 Code:{}]", if code_only { "ON" } else { "OFF" })),
@@ -412,7 +434,7 @@ fn render_top_bar(frame: &mut Frame, state: &AppState, area: Rect) {
         Span::styled(format!(" {} ", state.active_session), Style::default().fg(Color::White).bg(Color::DarkGray)),
         Span::raw("  "),
         Span::styled(" MODEL: ", Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD)),
-        Span::styled(format!(" {} ", shorten_model_name(&state.active_model)), Style::default().fg(Color::White).bg(Color::DarkGray)),
+        Span::styled(format!(" {} {} ", model_emoji(&state.active_model), shorten_model_name(&state.active_model)), Style::default().fg(Color::White).bg(Color::DarkGray)),
         Span::raw("  "),
         Span::styled(" TOKENS: ", Style::default().fg(Color::White).bg(Color::Magenta).add_modifier(Modifier::BOLD)),
         Span::styled(format!(" {} (est.) ", state.tokens_consumed), Style::default().fg(Color::White).bg(Color::DarkGray)),
@@ -570,7 +592,7 @@ fn render_model_popup(frame: &mut Frame, state: &AppState, size: Rect) {
         let style = if orig_i == sel {
             Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD)
         } else { Style::default().fg(Color::White) };
-        ListItem::new(format!("  {}", m)).style(style)
+        ListItem::new(format!(" {} {}", model_emoji(m), m)).style(style)
     }).collect();
     let block = Block::default()
         .title(Span::styled(" Elegir Modelo (F2 / Esc cerrar) ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)))
