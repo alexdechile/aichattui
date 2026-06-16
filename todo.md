@@ -14,6 +14,12 @@
 - [ ] Crear/eliminar archivos desde el file tree
 - [ ] Notificaciones desktop cuando el AI termina (notify-send)
 
+## 🔗 Integración Comerza CRM (MCP)
+Plan completo en `AGENTS.md` del CRM (`/home/alexdechile/apps/comerza-crm/`).
+- [ ] **Fase 0**: Crear MCP Server Node.js (`crm-mcp-server/`) con tools: query_postgres, search_products, radiography, run_processor, etc.
+- [ ] **Fase 1**: Surface tool calls en la TUI (chat.rs detectar, ui.rs renderizar, state.rs ToolCall struct)
+- [ ] **Fase 2**: CRM Work Mode (modes.rs, system prompt + AGENTS.md, entrevista, RAG workspace)
+
 ## Backlog — Baja Prioridad
 - [ ] Tema/configuración de colores personalizable
 - [ ] Búsqueda cross-session (texto en todas las sesiones)
