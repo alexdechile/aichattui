@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use crate::chat;
 use crate::config;
 use crate::fs;
-use crate::modes::ALL_MODES;
+use crate::modes::{ALL_MODES, WorkMode};
 use crate::state::{AppState, Message, TuiEvent, PaletteAction, PALETTE_COMMANDS, WIZARD_TYPES};
 use crate::ui;
 
@@ -127,8 +127,43 @@ pub fn handle_session_popup_key(key: crossterm::event::KeyEvent, state: &mut App
                 state.set_status(&format!("Sesión: {}", name), 3);
             }
         }
+        KeyCode::Delete => {
+            if state.session.show_new_input { return; }
+            if state.selected_popup_index >= state.session_list.len() { return; }
+            let name = state.session_list[state.selected_popup_index].0.clone();
+            match crate::session::delete_session(&name) {
+                Ok(()) => {
+                    state.set_status(&format!("Sesión borrada: {}", name), 3);
+                    state.session_list = crate::session::list_sessions();
+                    if state.selected_popup_index >= state.session_list.len() {
+                        state.selected_popup_index = state.session_list.len().saturating_sub(1);
+                    }
+                }
+                Err(e) => state.set_status(&e, 4),
+            }
+        }
+        KeyCode::Char(c) => {
+            if state.session.show_new_input { state.insert_char(c); return; }
+            match c.to_ascii_lowercase() {
+                'r' => {
+                    if state.selected_popup_index >= state.session_list.len() { return; }
+                    let name = state.session_list[state.selected_popup_index].0.clone();
+                    match crate::session::repair_session(&name) {
+                        Ok(()) => {
+                            state.set_status(&format!("Sesión recuperada: {}", name), 3);
+                            state.session_list = crate::session::list_sessions();
+                            if name == state.active_session {
+                                state.reload_session_from_disk();
+                                state.scroll_offset = 0;
+                            }
+                        }
+                        Err(e) => state.set_status(&e, 4),
+                    }
+                }
+                _ => {}
+            }
+        }
         KeyCode::Backspace => { if state.session.show_new_input { state.remove_char_left(); } }
-        KeyCode::Char(c) => { if state.session.show_new_input { state.insert_char(c); } }
         _ => {}
     }
 }
@@ -188,7 +223,46 @@ pub fn handle_session_mode_key(key: crossterm::event::KeyEvent, state: &mut AppS
 
 pub fn handle_mode_popup_key(key: crossterm::event::KeyEvent, state: &mut AppState, tx: &mpsc::UnboundedSender<TuiEvent>) {
     match key.code {
-        KeyCode::Esc => { state.show_mode_popup = false; state.mode_suggestion = None; }
+        KeyCode::Esc => {
+            state.show_mode_popup = false;
+            state.mode_suggestion = None;
+            let query = state.input.trim().to_string();
+            if query.is_empty() { return; }
+
+            let questions = state.active_mode.interview_questions();
+            if !questions.is_empty() && !state.interview.show {
+                state.interview.questions = questions;
+                state.interview.original_query = query.clone();
+                state.interview.step = 0;
+                state.interview.answers.clear();
+                state.interview.selected_option = 0;
+                state.interview.show = true;
+                state.input.clear();
+                state.cursor_position = 0;
+                state.gather_md_context();
+                state.set_status("Iniciando entrevista de clarificación...", 3);
+                return;
+            }
+
+            state.push_history(query.clone());
+
+            if state.active_mode == WorkMode::Image {
+                if state.deepinfra_api_key.is_empty() {
+                    state.set_status("No hay API key de DeepInfra configurada.", 4);
+                    return;
+                }
+                state.image_save_path = format!("{}/outputs/image_{}.png",
+                    state.workspace,
+                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs());
+                state.show_image_path_popup = true;
+                return;
+            }
+
+            state.gather_md_context();
+            state.last_query = query.clone();
+            state.push_history(query.clone());
+            send_enriched_prompt(state, tx, query, Vec::new());
+        }
         KeyCode::Enter => {
             state.show_mode_popup = false;
             if let Some(suggested) = state.mode_suggestion.take() {

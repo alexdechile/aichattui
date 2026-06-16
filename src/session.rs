@@ -12,12 +12,58 @@ pub fn get_session_path(session_name: &str) -> std::path::PathBuf {
     get_sessions_dir().join(format!("{}.yaml", session_name))
 }
 
+fn try_repair_yaml(content: &str) -> Option<SessionFile> {
+    let lines: Vec<&str> = content.lines().collect();
+
+    // Find line positions where messages start
+    let msg_indices: Vec<usize> = lines.iter()
+        .enumerate()
+        .filter(|(_, l)| l.trim_start().starts_with("- role:"))
+        .map(|(i, _)| i)
+        .collect();
+
+    // Try parsing without each trailing message, most aggressive first
+    for keep_count in (0..=msg_indices.len()).rev() {
+        let end = if keep_count == 0 {
+            // No messages — find "messages:" line
+            match lines.iter().position(|l| {
+                let t = l.trim();
+                t == "messages:" || t.starts_with("messages:")
+            }) {
+                Some(pos) => pos,
+                None if msg_indices.is_empty() => lines.len(),
+                None => continue,
+            }
+        } else {
+            msg_indices[keep_count - 1]
+        };
+
+        let partial = lines[..end].join("\n");
+        if let Ok(s) = serde_yaml::from_str::<SessionFile>(&partial) {
+            return Some(s);
+        }
+    }
+
+    // Fallback: extract model and mode only
+    let model = content.lines()
+        .find_map(|l| l.strip_prefix("model:").map(|v| v.trim().trim_matches('"').to_string()))
+        .filter(|v| !v.is_empty());
+    let mode = content.lines()
+        .find_map(|l| l.strip_prefix("mode:").map(|v| v.trim().trim_matches('"').to_string()))
+        .filter(|v| !v.is_empty());
+
+    Some(SessionFile { model, mode, messages: Vec::new() })
+}
+
 pub fn load_session(session_name: &str) -> SessionFile {
     let path = get_session_path(session_name);
     if path.exists() {
         if let Ok(content) = std::fs::read_to_string(&path) {
             if let Ok(session) = serde_yaml::from_str::<SessionFile>(&content) {
                 return session;
+            }
+            if let Some(recovered) = try_repair_yaml(&content) {
+                return recovered;
             }
         }
     }
@@ -59,4 +105,32 @@ pub fn list_sessions() -> Vec<(String, Option<String>)> {
     }
     sessions.sort_by(|a, b| a.0.cmp(&b.0));
     sessions
+}
+
+pub fn delete_session(session_name: &str) -> Result<(), String> {
+    let path = get_session_path(session_name);
+    if path.exists() {
+        std::fs::remove_file(&path)
+            .map_err(|e| format!("Error al borrar sesión: {}", e))
+    } else {
+        Err(format!("Sesión '{}' no encontrada", session_name))
+    }
+}
+
+pub fn repair_session(session_name: &str) -> Result<(), String> {
+    let path = get_session_path(session_name);
+    if !path.exists() {
+        return Err(format!("Sesión '{}' no encontrada", session_name));
+    }
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Error al leer sesión: {}", e))?;
+
+    let repaired = try_repair_yaml(&content)
+        .unwrap_or_else(|| SessionFile { model: None, mode: None, messages: Vec::new() });
+
+    let serialized = serde_yaml::to_string(&repaired)
+        .map_err(|e| format!("Error al serializar sesión recuperada: {}", e))?;
+    std::fs::write(&path, serialized)
+        .map_err(|e| format!("Error al escribir sesión recuperada: {}", e))?;
+    Ok(())
 }

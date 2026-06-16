@@ -641,7 +641,7 @@ fn render_session_popup(frame: &mut Frame, state: &AppState, size: Rect) {
     } else { Style::default().fg(Color::Yellow) };
     items.push(ListItem::new("  [+] Nueva sesión...".to_string()).style(new_style));
     let block = Block::default()
-        .title(Span::styled(" Sesiones (F7 / Esc cerrar) ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)))
+        .title(Span::styled(" Sesiones (F7/Esc cerrar | Del borrar | R recuperar) ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)))
         .borders(Borders::ALL).border_style(Style::default().fg(Color::Green));
     frame.render_widget(List::new(items).block(block), area);
 }
